@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OMNI — управление расписанием</title>
+
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div class="app">
+<aside class="sidebar">
+
+<div class="brand">
+  <div class="brand-info">
+    <div class="brand-name">OMNI</div>
+  </div>
+  <button class="sidebar-toggle" id="sidebarToggle" aria-label="Закрепить меню" aria-pressed="false">
+    <span>‹</span>
+  </button>
+</div>
+
+  <nav class="nav" aria-label="Основная навигация">
+    <button class="active" data-page="dashboard"><span class="ico">⌂</span><span class="nav-text">Главная</span></button>
+    <button data-page="schedule"><span class="ico">▦</span><span class="nav-text">Расписание</span></button>
+    <button data-page="uploads"><span class="ico">⇧</span><span class="nav-text">Загрузка Excel</span></button>
+    <button data-page="history"><span class="ico">◷</span><span class="nav-text">История загрузок</span></button>
+  </nav>
+  <div class="side-bottom">
+    <div class="nav-label">СИСТЕМА</div>
+    <nav class="nav"><button data-page="settings"><span class="ico">⚙</span><span class="nav-text">Настройки</span></button></nav>
+  </div>
+</aside>
+<main class="main">
+<header class="topbar" aria-label="Верхняя панель"><a class="top-logout" href="auth.html">Выйти <span>↪</span></a></header>
+<div class="content">
+<section class="page-view active" id="dashboard">
+ 
+  <div class="grid-main">
+    <div class="panel upload-panel" id="uploadPanel">
+      <div class="panel-head"><div><div class="panel-title">Загрузить файл</div><div class="panel-sub">Добавь исходные данные для формирования расписания</div></div><span class="top-pill">XLSX · XLS · CSV · ODS</span></div>
+      <div class="dropzone" id="dropzone">
+        <div class="upload-icon">⇧</div><strong>Перетащи файл сюда</strong><p>или выбери его на своём компьютере · до 20 МБ</p>
+        <button class="browse" id="browseBtn">Выбрать файл</button>
+        <input type="file" id="fileInput" accept=".xlsx,.xls,.csv,.ods" hidden>
+      </div>
+      <div class="file-info" id="fileInfo"><div class="file-meta"><div class="file-type">XLS</div><div style="min-width:0"><div class="file-name" id="fileName"></div><div class="file-size" id="fileSize"></div></div></div><button class="remove-file" id="removeFile" aria-label="Удалить файл">×</button></div>
+      <div class="upload-actions"><div class="hint"></div><button class="primary" id="sendBtn" disabled>Передать на обработку&nbsp; →</button></div>
+    </div>
+    <div class="right-stack">
+      <div class="panel activity"><div class="panel-head"><div><div class="panel-title">Последние действия</div></div></div>
+        <div class="activity-list empty-state">Пока нет действий</div>
+      </div>
+    </div>
+  </div>
+  <div class="panel table-panel"><div class="panel-head"><div><div class="panel-title">Последние загруженные файлы</div></div><div class="table-tools"><input class="search" id="tableSearch" placeholder="Поиск по файлам..." aria-label="Поиск по файлам"><button class="filter">Все статусы⌄</button></div></div>
+    <div class="table-wrap empty-state">Файлы ещё не загружены</div>
+  </div>
+</section>
+<section class="page-view" id="schedule"><div class="heading-row"><div><div class="eyebrow">ПЛАНИРОВАНИЕ</div><h1>Расписание</h1><p>Просмотр готового расписания появится после подключения Backend API.</p></div></div><div class="placeholder"><h2>Расписание пока не сформировано</h2><p>Когда Backend-команда подключит обработку Excel, здесь появится расписание по направлениям, группам и учебным неделям.</p><button class="primary" data-goto="uploads">Перейти к загрузке Excel →</button></div></section>
+<section class="page-view" id="uploads"><div class="heading-row"><div><div class="eyebrow">ИМПОРТ ДАННЫХ</div><h1>Загрузка Excel</h1><p>Выбери исходный файл для будущей передачи на сервер обработки.</p></div></div><div class="placeholder"><h2>Загрузка исходного файла</h2><p>Форма загрузки находится на главной странице.</p><button class="primary" data-goto="dashboard">Вернуться на главную →</button></div></section>
+<section class="page-view" id="history"><div class="heading-row"><div><div class="eyebrow">ЖУРНАЛ ОПЕРАЦИЙ</div><h1>История загрузок</h1><p>Здесь появятся реальные записи после загрузки файлов.</p></div></div><div class="panel placeholder empty-state">История загрузок пока пуста</div></section>
+<section class="page-view" id="settings"><div class="heading-row"><div><div class="eyebrow">ПАРАМЕТРЫ</div><h1>Настройки</h1><p>Настройки рабочего пространства.</p></div></div><div class="placeholder"><h2>Настройки проекта</h2><p>Раздел подготовлен для будущих параметров доступа и интеграции.</p></div></section>
+</div></main></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="script.js" defer></script>
+</body>
+</html>
