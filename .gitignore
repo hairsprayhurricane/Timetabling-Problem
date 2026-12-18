@@ -1,0 +1,33 @@
+# Visual Studio and .NET build output
+.vs/
+**/bin/
+**/obj/
+*.user
+*.suo
+
+# Local SDK/tool state
+.dotnet-home/
+
+# Loader runtime folders
+src/data/
+src/logs/
+data/
+logs/
+
+# Debug symbols emitted beside the loader executable
+src/*.dll
+src/*.deps.json
+src/*.runtimeconfig.json
+src/*.pdb
+
+# Frontend dependencies and generated files
+frontend/node_modules/
+frontend/dist/*
+!frontend/dist/.gitkeep
+
+# Rust backend build output
+backend/target/
+
+# Local logs and temporary files
+*.log
+*.tmp
