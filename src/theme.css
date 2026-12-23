@@ -1,0 +1,30 @@
+body{background:#a4cec8}
+.brand{justify-content:center}
+.topbar{position:relative;justify-content:center;text-align:center}
+.top-actions{position:absolute;right:44px}
+.content{width:auto;max-width:none;margin:0 15px}
+.content.narrow{max-width:none;margin-left:15px;margin-right:15px}
+.schedule-head,.page-intro{justify-content:center;text-align:center}
+.schedule-head>div:first-child,.page-intro>div:first-child{text-align:center}
+.nav-icon{width:18px;height:18px;object-fit:contain;filter:brightness(0) invert(1);vertical-align:-4px;margin-right:8px}
+.btn,.btn-primary,#save{background:#e31845!important;color:#fff!important;border:0!important;border-radius:12px;box-shadow:none!important}
+.btn:hover,.btn-primary:hover,#save:hover{background:#e31845!important;color:#fff!important;box-shadow:none!important}
+.topbar{height:134px}
+.user-profile{display:flex;align-items:center;gap:12px}
+.user-profile{transform:translateY(-20px)}
+.avatar{width:47px;height:47px;border:2px solid #fff;box-shadow:0 2px 8px rgba(20,40,60,.18);font-size:12px}
+.user-name{color:#172033;font-size:14px;font-weight:600;white-space:nowrap}
+.sidebar{background-size:248px 100vh;background-position:center top;background-attachment:fixed;background-repeat:no-repeat}
+.btn-primary{background:#d9363e;box-shadow:0 7px 16px rgba(217,54,62,.22)}
+.btn-primary:hover{background:#ba2630;box-shadow:0 9px 20px rgba(217,54,62,.28)}
+.data-card button{color:#d9363e}
+#save{background:#d9363e;color:#fff;border-color:#d9363e;box-shadow:0 7px 16px rgba(217,54,62,.22)}
+#save:hover{background:#ba2630;border-color:#ba2630}
+.sidebar{background:linear-gradient(180deg,rgba(8,38,57,.83),rgba(7,31,47,.9)),url('../assets/sidebar-bg.jpg') center/cover no-repeat;color:#fff}
+.sidebar .brand,.sidebar .workspace-label,.sidebar .sidebar-bottom{color:#fff}
+.sidebar .workspace-label{opacity:.68}
+.sidebar .sidebar-bottom{border-color:rgba(255,255,255,.2);color:rgba(255,255,255,.78)}
+.sidebar .sidebar-bottom small{color:rgba(255,255,255,.55)}
+.sidebar .nav-item{color:rgba(255,255,255,.72)}
+.sidebar .nav-item:hover{background:rgba(255,255,255,.12);color:#fff}
+.sidebar .nav-item.active{background:rgba(255,255,255,.19);color:#fff}
