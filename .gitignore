@@ -13,6 +13,7 @@ src/data/
 src/logs/
 data/
 logs/
+!backend/data/
 
 # Debug symbols emitted beside the loader executable
 src/*.dll
