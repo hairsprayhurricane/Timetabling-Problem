@@ -6,7 +6,7 @@
 
 use super::{
     materialize_grid, open_zip, read_zip_text, CellValue, MergeRange, ReadOptions, ReaderError,
-    Sheet, SheetData, Workbook, MAX_GRID_COLS,
+    Sheet, SheetData, Workbook, MAX_GRID_COLS, MAX_GRID_ROWS,
 };
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
@@ -70,21 +70,38 @@ impl TableState {
         }
     }
 
-    fn finish_row(&mut self) {
+    fn finish_row(&mut self) -> Result<(), String> {
         if let Some(row) = self.row.take() {
             if !row.cells.is_empty() {
-                let effective_repeat = row.repeat.min(200);
-                for k in 0..effective_repeat {
-                    self.rows.insert(row.base_row.saturating_add(k), row.cells.clone());
+                let end = row
+                    .base_row
+                    .checked_add(row.repeat)
+                    .ok_or_else(|| "слишком большое количество повторяющихся строк".to_string())?;
+                if end > MAX_GRID_ROWS {
+                    return Err(format!(
+                        "повторяющиеся строки выходят за допустимый предел: {} строк (допустимо не более {})",
+                        end, MAX_GRID_ROWS
+                    ));
+                }
+                for k in 0..row.repeat {
+                    self.rows.insert(row.base_row + k, row.cells.clone());
                 }
             }
             self.next_row = row.base_row.saturating_add(row.repeat);
         }
+        Ok(())
     }
 
     fn into_sheet_data(mut self) -> Result<SheetData, String> {
-        self.finish_row();
+        self.finish_row()?;
         materialize_grid(&self.rows, &self.merges)
+    }
+}
+
+fn sheet_malformed(sheet_name: &str, message: String) -> ReaderError {
+    ReaderError::Malformed {
+        part: format!("content.xml (лист «{}»)", sheet_name),
+        message,
     }
 }
 
@@ -142,7 +159,9 @@ fn parse_content(
                     } else {
                         match name {
                             b"table-row" => {
-                                t.finish_row();
+                                if let Err(message) = t.finish_row() {
+                                    return Err(sheet_malformed(&t.name, message));
+                                }
                                 let repeat = repeat_attr(e, "number-rows-repeated");
                                 let base_row = t.next_row;
                                 t.next_row = t.next_row.saturating_add(repeat);
@@ -196,7 +215,9 @@ fn parse_content(
                                         row_start: base_row,
                                         ..cs
                                     };
-                                    finish_cell_into_row(t, cs, covered);
+                                    if let Err(message) = finish_cell_into_row(t, cs, covered) {
+                                        return Err(sheet_malformed(&t.name, message));
+                                    }
                                 }
                             }
                             _ => {}
@@ -217,13 +238,9 @@ fn parse_content(
                     } else if nested_table_depth > 0 {
                         nested_table_depth -= 1;
                     } else if let Some(t) = table.as_mut() {
-                        t.finish_row();
-                        let t = table.take().unwrap();
                         let sheet_name = t.name.clone();
-                        let data = t.into_sheet_data().map_err(|message| ReaderError::Malformed {
-                            part: format!("content.xml (лист «{}»)", sheet_name),
-                            message,
-                        })?;
+                        let t = table.take().unwrap();
+                        let data = t.into_sheet_data().map_err(|message| sheet_malformed(&sheet_name, message))?;
                         sheets.push(Sheet {
                             name: sheet_name,
                             data: Ok(data),
@@ -235,14 +252,18 @@ fn parse_content(
                     if name == b"table-cell" || name == b"covered-table-cell" {
                         let c = cell.take().unwrap();
                         if let Some(t) = table.as_mut() {
-                            finish_cell_into_row(t, c, false);
+                            if let Err(message) = finish_cell_into_row(t, c, false) {
+                                return Err(sheet_malformed(&t.name, message));
+                            }
                         }
                     } else {
                         handle_cell_end(c, name);
                     }
                 } else if name == b"table-row" {
                     if let Some(t) = table.as_mut() {
-                        t.finish_row();
+                        if let Err(message) = t.finish_row() {
+                            return Err(sheet_malformed(&t.name, message));
+                        }
                     }
                 }
             }
@@ -268,7 +289,7 @@ fn parse_content(
     Ok((sheets, skipped))
 }
 
-fn finish_cell_into_row(t: &mut TableState, c: CellState, force_covered: bool) {
+fn finish_cell_into_row(t: &mut TableState, c: CellState, force_covered: bool) -> Result<(), String> {
     let covered = c.covered || force_covered;
     let value = if covered {
         CellValue::Empty
@@ -288,12 +309,14 @@ fn finish_cell_into_row(t: &mut TableState, c: CellState, force_covered: bool) {
     };
     if let Some(row) = t.row.as_mut() {
         if !value.is_empty() {
-            let take = if repeat == 1 {
-                usize::from(c.col_start < MAX_GRID_COLS)
-            } else {
-                repeat.min(MAX_GRID_COLS.saturating_sub(c.col_start))
-            };
-            for k in 0..take {
+            let end_col = c.col_start.saturating_add(repeat);
+            if end_col > MAX_GRID_COLS {
+                return Err(format!(
+                    "повторяющиеся столбцы выходят за допустимый предел: столбец {} (допустимо не более {})",
+                    end_col, MAX_GRID_COLS
+                ));
+            }
+            for k in 0..repeat {
                 row.cells.insert(c.col_start + k, value.clone());
             }
         }
@@ -302,6 +325,7 @@ fn finish_cell_into_row(t: &mut TableState, c: CellState, force_covered: bool) {
     if let Some(m) = merge {
         t.merges.push(m);
     }
+    Ok(())
 }
 
 fn cell_value_from_state(c: &CellState) -> CellValue {
