@@ -37,6 +37,7 @@ pub enum IssueCode {
     HeaderNotFound,
     // Обязательные значения и форматы
     MissingRequiredValue,
+    InvalidYear,
     InvalidCourse,
     InvalidStudentCount,
     InvalidPairCount,
@@ -97,6 +98,7 @@ impl IssueCode {
             MissingColumn => "Отсутствует обязательный столбец",
             HeaderNotFound => "Не найдена строка заголовков",
             MissingRequiredValue => "Не заполнено обязательное значение",
+            InvalidYear => "Некорректный год набора",
             InvalidCourse => "Некорректный курс",
             InvalidStudentCount => "Некорректное количество студентов",
             InvalidPairCount => "Некорректное количество пар",

@@ -56,6 +56,15 @@ fn warn(code: IssueCode, source: Option<&SourceRef>, column: Option<&str>, messa
 pub fn validate_dataset(dataset: &Dataset) -> Vec<Issue> {
     let mut issues = Vec::new();
 
+    if dataset.is_empty() {
+        issues.push(err(
+            IssueCode::MissingRequiredValue,
+            None,
+            None,
+            "Набор данных пуст: в исходных файлах нет ни одной строки данных. Такой импорт не может заменить сохранённый набор.",
+        ));
+    }
+
     // ------------------------------------------------------------------
     // Справочники идентификаторов
     // ------------------------------------------------------------------
@@ -323,6 +332,18 @@ pub fn validate_dataset(dataset: &Dataset) -> Vec<Issue> {
             if !discipline_ids.contains(did.as_str()) {
                 issues.push(err(IssueCode::MissingRequiredValue, src, Some("Компоненты программы"),
                     format!("Строка нагрузки «{}» ссылается на несуществующую дисциплину «{}».", w.id, did)));
+            }
+        }
+        if let Some(year) = w.year {
+            if !(2000..=2100).contains(&year) {
+                issues.push(err(IssueCode::InvalidYear, src, Some("Год набора"),
+                    format!("В строке нагрузки «{}» некорректный год набора {}.", w.id, year)));
+            }
+        }
+        if let Some(course) = w.course {
+            if !(1..=9).contains(&course) {
+                issues.push(err(IssueCode::InvalidCourse, src, Some("Курс"),
+                    format!("В строке нагрузки «{}» некорректный курс {}.", w.id, course)));
             }
         }
         for tid in &w.teacher_ids {

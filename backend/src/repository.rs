@@ -108,6 +108,13 @@ impl ImportRepository for InMemoryRepository {
         if let Some(message) = self.failure.lock().expect("failure mutex poisoned").clone() {
             return Err(RepositoryError::new(message));
         }
+        // Пустой импорт (файлы без строк данных) не должен затирать ранее
+        // сохранённый набор.
+        if record.dataset.is_empty() {
+            return Err(RepositoryError::new(
+                "Набор данных пуст: импорт не содержит ни одной сущности и не может заменить сохранённые данные.",
+            ));
+        }
         let mut guard = self.state.lock().expect("state mutex poisoned");
         // Единственная точка записи: либо весь набор, либо ничего.
         *guard = Some(record.clone());

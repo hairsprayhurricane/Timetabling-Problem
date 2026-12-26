@@ -130,6 +130,84 @@ fn ods_reads_repeated_rows_merged_cells_numbers_bool_dates_and_cyrillic() {
 }
 
 #[test]
+fn ods_materializes_all_repeated_rows_within_limit() {
+    // 201 повтор заполненной строки должен прочитаться полностью: раньше
+    // парсер молча ограничивал повтор 200 строками.
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content
+  xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:spreadsheet>
+    <table:table table:name="Повторы">
+      <table:table-row table:number-rows-repeated="201">
+        <table:table-cell office:value-type="string"><text:p>Строка</text:p></table:table-cell>
+        <table:table-cell office:value-type="float" office:value="7"><text:p>7</text:p></table:table-cell>
+      </table:table-row>
+    </table:table>
+  </office:spreadsheet></office:body>
+</office:document-content>"#
+    );
+    let wb = read_workbook(&ods_bytes(&xml), &ReadOptions::default()).expect("ODS должен прочитаться");
+    let s = wb.sheet("Повторы").unwrap().data().unwrap();
+    assert_eq!(s.row_count(), 201, "должны сохраниться все 201 повтор строки");
+    assert_eq!(s.cell(0, 0), &CellValue::Text("Строка".into()));
+    assert_eq!(s.cell(200, 0), &CellValue::Text("Строка".into()));
+    assert_eq!(s.cell(200, 1), &CellValue::Number(7.0));
+}
+
+#[test]
+fn ods_repeated_rows_or_columns_over_limit_return_explicit_error() {
+    let too_many_rows = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content
+  xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:spreadsheet>
+    <table:table table:name="Много строк">
+      <table:table-row table:number-rows-repeated="{limit}">
+        <table:table-cell office:value-type="string"><text:p>Строка</text:p></table:table-cell>
+      </table:table-row>
+    </table:table>
+  </office:spreadsheet></office:body>
+</office:document-content>"#,
+        limit = import_backend::reader::MAX_GRID_ROWS + 1
+    );
+    let err = read_workbook(&ods_bytes(&too_many_rows), &ReadOptions::default())
+        .expect_err("превышение лимита строк не должно молча обрезаться");
+    assert!(matches!(err, ReaderError::Malformed { .. }), "получено: {:?}", err);
+    let text = err.to_string();
+    assert!(text.contains("content.xml"), "ошибка: {}", text);
+    assert!(text.contains("повторяющиеся строки"), "ошибка: {}", text);
+    assert!(text.contains("20000"), "ошибка: {}", text);
+
+    let too_many_cols = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content
+  xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:spreadsheet>
+    <table:table table:name="Много столбцов">
+      <table:table-row>
+        <table:table-cell table:number-columns-repeated="{limit}" office:value-type="string"><text:p>Ячейка</text:p></table:table-cell>
+      </table:table-row>
+    </table:table>
+  </office:spreadsheet></office:body>
+</office:document-content>"#,
+        limit = import_backend::reader::MAX_GRID_COLS + 1
+    );
+    let err = read_workbook(&ods_bytes(&too_many_cols), &ReadOptions::default())
+        .expect_err("превышение лимита столбцов не должно молча обрезаться");
+    assert!(matches!(err, ReaderError::Malformed { .. }), "получено: {:?}", err);
+    let text = err.to_string();
+    assert!(text.contains("повторяющиеся столбцы"), "ошибка: {}", text);
+    assert!(text.contains("512"), "ошибка: {}", text);
+}
+
+#[test]
 fn forbidden_sheet_is_skipped_and_not_parsed() {
     // Запрещённый лист содержит заведомо некорректный XML: если бы он
     // разбирался, чтение завершилось бы ошибкой.

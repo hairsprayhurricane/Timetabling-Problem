@@ -205,6 +205,18 @@ impl Dataset {
             workload: self.workload.len(),
         }
     }
+
+    /// Набор не содержит ни одной сущности (например, файлы состояли только
+    /// из строк заголовков).
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+            && self.teachers.is_empty()
+            && self.disciplines.is_empty()
+            && self.offerings.is_empty()
+            && self.rooms.is_empty()
+            && self.assignments.is_empty()
+            && self.workload.is_empty()
+    }
 }
 
 /// Сводка по составу набора данных (используется в отчёте и ответах API).

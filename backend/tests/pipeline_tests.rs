@@ -1,9 +1,9 @@
 mod common;
 
 use common::*;
-use import_backend::model::WorkloadKind;
+use import_backend::model::{Dataset, WorkloadKind};
 use import_backend::report::{ImportReport, IssueCode, Severity};
-use import_backend::repository::InMemoryRepository;
+use import_backend::repository::{ImportRepository, InMemoryRepository};
 use import_backend::service::{ImportStatus, ServiceError};
 use import_backend::source::SourceRole;
 use std::sync::Arc;
@@ -38,12 +38,23 @@ fn real_files_preview_and_confirm_successfully() {
     let service = service_with_repo(repo.clone());
     let response = service.preview(real_uploads()).expect("preview реальных файлов");
 
-    // Реальные файлы не должны содержать критических ошибок и должны быть
-    // готовы к подтверждению (только предупреждения).
+    // В реальных файлах есть спорные назначения (альтернативные
+    // преподаватели «А или Б» и привязка к другому курсу/специальности):
+    // они должны быть видны в отчёте как критические ошибки и блокировать
+    // подтверждение, а не молча сохраняться.
     let errors = error_codes(&response.report);
     assert!(
-        errors.is_empty(),
-        "в отчёте реальных файлов есть критические ошибки: {:?}",
+        !errors.is_empty(),
+        "в отчёте реальных файлов ожидаются критические ошибки спорных назначений"
+    );
+    assert!(
+        errors.iter().all(|c| matches!(
+            c,
+            IssueCode::AmbiguousTeacherChoice
+                | IssueCode::AssignmentCourseMismatch
+                | IssueCode::AssignmentSpecialtyMismatch
+        )),
+        "неожиданные критические ошибки реальных файлов: {:?}",
         response
             .report
             .issues
@@ -52,8 +63,16 @@ fn real_files_preview_and_confirm_successfully() {
             .map(|i| format!("{:?} {} {:?} {:?}: {}", i.code, i.sheet.clone().unwrap_or_default(), i.row, i.column, i.message))
             .collect::<Vec<_>>()
     );
+    assert_eq!(
+        errors
+            .iter()
+            .filter(|c| **c == IssueCode::AmbiguousTeacherChoice)
+            .count(),
+        3,
+        "три назначения с «А или Б» должны блокировать подтверждение"
+    );
     assert!(response.report.summary.warnings > 0, "ожидаются предупреждения");
-    assert!(response.report.summary.can_confirm);
+    assert!(!response.report.summary.can_confirm);
     assert_eq!(response.status, ImportStatus::PendingConfirmation);
 
     // Все обязательные листы прочитаны, запрещённый лист не читался.
@@ -64,7 +83,7 @@ fn real_files_preview_and_confirm_successfully() {
     assert_eq!(rows.get("Преподы актуально"), Some(&231));
     assert_eq!(rows.get("Кабинеты"), Some(&29));
     assert_eq!(rows.get("Общеобраз"), Some(&125));
-    assert_eq!(rows.get("РПО (КБ, ИИ) (2026)"), Some(&127));
+    assert_eq!(rows.get("РПО (КБ, ИИ) (2026)"), Some(&135));
     assert_eq!(rows.get("РПО (КБ, ИИ)"), Some(&42));
     assert_eq!(rows.get("ДИЗ (КГД, Реклама)"), Some(&53));
     assert_eq!(rows.get("Реклама"), Some(&27));
@@ -101,13 +120,36 @@ fn real_files_preview_and_confirm_successfully() {
     let data = service.data(response.import_id).expect("data");
     let ds = &data.dataset;
     assert_eq!(data.summary.groups, 48);
-    assert_eq!(data.summary.teachers, 94);
+    assert_eq!(data.summary.teachers, 95);
     assert_eq!(data.summary.disciplines, 172);
     assert_eq!(data.summary.offerings, 196);
     assert_eq!(data.summary.rooms, 62);
     assert_eq!(data.summary.assignments, 231);
-    assert_eq!(data.summary.workload, 402);
+    assert_eq!(data.summary.workload, 410);
     assert!(import_backend::validate::dataset_is_populated(ds));
+
+    // Строки нагрузки в сдвинутой раскладке столбцов восстановлены и
+    // присутствуют в выгрузке (лист «РПО (КБ, ИИ) (2026)», строки 171–174
+    // и 179–182).
+    for row_num in [171u32, 172, 173, 174, 179, 180, 181, 182] {
+        assert!(
+            ds.workload
+                .iter()
+                .any(|w| w.source.sheet == "РПО (КБ, ИИ) (2026)" && w.source.row == row_num),
+            "строка нагрузки {} не найдена в наборе",
+            row_num
+        );
+    }
+    let shifted = ds
+        .workload
+        .iter()
+        .find(|w| w.source.sheet == "РПО (КБ, ИИ) (2026)" && w.source.row == 171)
+        .unwrap();
+    assert_eq!(shifted.year, Some(2025));
+    assert_eq!(shifted.course, Some(2));
+    assert_eq!(shifted.groups_count, Some(1));
+    assert_eq!(shifted.index_raw.as_deref(), Some("КБ"));
+    assert!(shifted.discipline_name.contains("Эксплуатация автоматизированных"));
 
     // Необязательный лист 3 курса прочитан (28 строк, без года/курса/индекса).
     let optional: Vec<_> = ds
@@ -136,15 +178,20 @@ fn real_files_preview_and_confirm_successfully() {
             .collect::<Vec<_>>()
     );
 
-    // Подтверждение сохраняет весь набор целиком.
-    let confirmed = service.confirm(response.import_id).expect("подтверждение реальных файлов");
-    assert_eq!(confirmed.status, ImportStatus::Confirmed);
-    assert!(confirmed.saved);
-    assert_eq!(confirmed.dataset, ds.summary());
-    let saved = repo.snapshot().expect("сохранённый импорт");
-    assert_eq!(saved.import_id, response.import_id);
-    assert_eq!(saved.dataset, *ds);
+    // Из-за критических ошибок спорных назначений подтверждение
+    // блокируется и ранее сохранённые данные (которых пока нет) не меняются.
+    let err = service.confirm(response.import_id).expect_err("подтверждение должно быть заблокировано");
+    assert!(
+        matches!(err, ServiceError::Blocked { .. }),
+        "ожидалась Blocked, получено {:?}",
+        err
+    );
+    assert!(repo.is_empty());
+    assert_eq!(service.pending_count(), 1);
+    let saved = service.cancel(response.import_id).expect("отмена после блокировки");
+    assert!(saved.cancelled);
     assert_eq!(service.pending_count(), 0);
+    assert!(repo.is_empty());
 }
 
 // ----------------------------------------------------------------------
@@ -1146,6 +1193,337 @@ fn confirm_revalidates_staged_dataset_and_blocks_if_it_was_corrupted() {
     broken.assignments[0].teacher_ids.clear();
     let errs = import_backend::validate::validation_errors(&broken);
     assert!(errs.iter().any(|i| i.code == IssueCode::MissingRequiredValue));
+}
+
+// ----------------------------------------------------------------------
+// Исправления приоритета P1/P2
+// ----------------------------------------------------------------------
+
+#[test]
+fn empty_import_is_blocked_and_does_not_replace_saved_dataset() {
+    let repo = Arc::new(InMemoryRepository::new());
+    let service = service_with_repo(repo.clone());
+
+    let first = preview_fixture(
+        &service,
+        &main_xlsx(&base_main_sheets()),
+        &additional_xlsx(&base_additional_sheets()),
+    );
+    assert!(service.confirm(first.import_id).unwrap().saved);
+    let previous = repo.snapshot().expect("сохранённый набор");
+
+    // Все обязательные листы и заголовки на месте, но строк данных нет.
+    let mut main = base_main_sheets();
+    for (_, rows) in &mut main {
+        rows.truncate(1);
+    }
+    let mut additional = base_additional_sheets();
+    for (_, rows) in &mut additional {
+        rows.truncate(1);
+    }
+    let empty = preview_fixture(
+        &service,
+        &main_xlsx(&main),
+        &additional_xlsx(&additional),
+    );
+    let errors: Vec<_> = empty
+        .report
+        .issues
+        .iter()
+        .filter(|i| i.severity == Severity::Error)
+        .collect();
+    assert!(
+        errors.iter().any(|i| {
+            i.code == IssueCode::MissingRequiredValue
+                && i.message.contains("Набор данных пуст")
+        }),
+        "ошибки пустого импорта: {:?}",
+        errors.iter().map(|i| (&i.code, &i.message)).collect::<Vec<_>>()
+    );
+    assert!(!empty.report.summary.can_confirm);
+
+    let err = service.confirm(empty.import_id).unwrap_err();
+    assert!(matches!(err, ServiceError::Blocked { .. }), "получено: {:?}", err);
+    assert_eq!(repo.snapshot().unwrap(), previous, "пустой импорт не должен затирать сохранённые данные");
+
+    // Защита на уровне сохранения срабатывает и при прямом вызове.
+    let mut empty_record = previous.clone();
+    empty_record.dataset = Dataset::default();
+    let save_err = ImportRepository::save(repo.as_ref(), &empty_record).unwrap_err();
+    assert!(save_err.message.contains("Набор данных пуст"));
+    assert_eq!(repo.snapshot().unwrap(), previous);
+}
+
+#[test]
+fn workload_row_with_invalid_year_is_reported_and_preserved() {
+    let mut main = base_main_sheets();
+    {
+        let load = sheet_mut(&mut main, "РПО (КБ, ИИ) (2026)");
+        let mut bad = load_data_row("Иванов Иван", "Физика", "аудит. нагр.", "2", "16", "", "16");
+        bad[2] = Cell::from("20xx");
+        load.push(bad);
+    }
+    let service = new_service();
+    let response = preview_fixture(
+        &service,
+        &main_xlsx(&main),
+        &additional_xlsx(&base_additional_sheets()),
+    );
+    let invalid = find_issues(&response.report, IssueCode::InvalidYear);
+    assert!(invalid.iter().any(|i| i.severity == Severity::Error && i.row == Some(3)));
+    assert!(invalid.iter().any(|i| i.message.contains("20xx")));
+    assert!(!response.report.summary.can_confirm);
+
+    let data = service.data(response.import_id).unwrap().dataset;
+    let row = data
+        .workload
+        .iter()
+        .find(|w| w.discipline_name == "Физика")
+        .expect("строка нагрузки не должна исчезать");
+    assert_eq!(row.year, None);
+    assert_eq!(row.course, Some(1));
+    assert_eq!(row.total_hours, Some(16.0));
+}
+
+#[test]
+fn shifted_workload_columns_are_recognized_and_present_in_output() {
+    let mut main = base_main_sheets();
+    {
+        let load = sheet_mut(&mut main, "РПО (КБ, ИИ) (2026)");
+        // Сдвинутая раскладка: год/курс/группы/индекс/дисциплина в E..I.
+        load.push(row(&[
+            "", "", "", "", "2025", "2к", "1 гр", "КБ", "Эксплуатация компьютерных сетей", "6", "4",
+        ]));
+    }
+    let service = new_service();
+    let response = preview_fixture(
+        &service,
+        &main_xlsx(&main),
+        &additional_xlsx(&base_additional_sheets()),
+    );
+    assert_eq!(
+        error_codes(&response.report),
+        Vec::<IssueCode>::new(),
+        "ошибки: {:?}",
+        response.report.issues.iter().filter(|i| i.severity == Severity::Error).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        response.report.statistics.rows_read.get("РПО (КБ, ИИ) (2026)"),
+        Some(&2)
+    );
+    let data = service.data(response.import_id).unwrap().dataset;
+    let row = data
+        .workload
+        .iter()
+        .find(|w| w.discipline_name == "Эксплуатация компьютерных сетей")
+        .expect("сдвинутая строка должна быть в наборе");
+    assert_eq!(row.year, Some(2025));
+    assert_eq!(row.course, Some(2));
+    assert_eq!(row.groups_count, Some(1));
+    assert_eq!(row.index_raw.as_deref(), Some("КБ"));
+    assert_eq!(row.source.row, 3);
+}
+
+#[test]
+fn cross_file_teacher_comparison_uses_full_identities() {
+    let mut main = base_main_sheets();
+    {
+        let load = sheet_mut(&mut main, "РПО (КБ, ИИ) (2026)");
+        load[1] = load_data_row("Иванов Пётр", "Математика", "аудит. нагр.", "2", "32", "16", "48");
+    }
+    let service = new_service();
+    let response = preview_fixture(
+        &service,
+        &main_xlsx(&main),
+        &additional_xlsx(&base_additional_sheets()),
+    );
+    let mismatch = find_issues(&response.report, IssueCode::TeacherMismatchBetweenFiles);
+    assert_eq!(mismatch.len(), 1);
+    assert_eq!(mismatch[0].severity, Severity::Warning);
+    let lowered = mismatch[0].message.to_lowercase();
+    assert!(lowered.contains("иванов иван"), "сообщение: {}", mismatch[0].message);
+    assert!(lowered.contains("иванов пётр"), "сообщение: {}", mismatch[0].message);
+
+    let data = service.data(response.import_id).unwrap().dataset;
+    let ivanov_ivan = data.teachers.iter().find(|t| t.full_name == "Иванов Иван").unwrap();
+    let ivanov_petr = data.teachers.iter().find(|t| t.full_name == "Иванов Пётр").unwrap();
+    assert_ne!(ivanov_ivan.id, ivanov_petr.id);
+}
+
+#[test]
+fn cross_file_teacher_comparison_does_not_accept_partial_intersection() {
+    let mut additional = base_additional_sheets();
+    {
+        let assignments = sheet_mut(&mut additional, "Преподы актуально");
+        assignments[1][3] = Cell::from("Иванов Иван, Петров Пётр");
+    }
+    let service = new_service();
+    let response = preview_fixture(
+        &service,
+        &main_xlsx(&base_main_sheets()),
+        &additional_xlsx(&additional),
+    );
+    assert_eq!(error_codes(&response.report), Vec::<IssueCode>::new());
+    let mismatch = find_issues(&response.report, IssueCode::TeacherMismatchBetweenFiles);
+    assert_eq!(mismatch.len(), 1);
+    assert_eq!(mismatch[0].severity, Severity::Warning);
+    let lowered = mismatch[0].message.to_lowercase();
+    assert!(lowered.contains("петров пётр"), "сообщение: {}", mismatch[0].message);
+}
+
+#[test]
+fn workload_coverage_checks_specialty_alongside_discipline_and_course() {
+    let mut main = base_main_sheets();
+    {
+        let load = sheet_mut(&mut main, "РПО (КБ, ИИ) (2026)");
+        let mut wrong_specialty = load[1].clone();
+        wrong_specialty[5] = Cell::from("КГД");
+        load[1] = wrong_specialty;
+    }
+    let service = new_service();
+    let response = preview_fixture(
+        &service,
+        &main_xlsx(&main),
+        &additional_xlsx(&base_additional_sheets()),
+    );
+    let missing = find_issues(&response.report, IssueCode::WorkloadMissingForOffering);
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].severity, Severity::Warning);
+    assert!(missing[0].message.contains("Математика"));
+    assert!(missing[0].message.contains("программист"));
+
+    // То же самое для полного названия другой специальности в индексе.
+    let mut main_name = base_main_sheets();
+    {
+        let load = sheet_mut(&mut main_name, "РПО (КБ, ИИ) (2026)");
+        let mut wrong_specialty = load[1].clone();
+        wrong_specialty[5] = Cell::from("дизайнер");
+        load[1] = wrong_specialty;
+    }
+    let service_name = new_service();
+    let response_name = preview_fixture(
+        &service_name,
+        &main_xlsx(&main_name),
+        &additional_xlsx(&base_additional_sheets()),
+    );
+    let missing_name = find_issues(&response_name.report, IssueCode::WorkloadMissingForOffering);
+    assert_eq!(missing_name.len(), 1);
+    assert!(missing_name[0].message.contains("Математика"));
+
+    // Нагрузка той же специальности (индекс РПО) покрытие засчитывает.
+    let mut main_ok = base_main_sheets();
+    {
+        let load = sheet_mut(&mut main_ok, "РПО (КБ, ИИ) (2026)");
+        let mut right_specialty = load[1].clone();
+        right_specialty[5] = Cell::from("РПО");
+        load[1] = right_specialty;
+    }
+    let service_ok = new_service();
+    let response_ok = preview_fixture(
+        &service_ok,
+        &main_xlsx(&main_ok),
+        &additional_xlsx(&base_additional_sheets()),
+    );
+    let missing_ok = find_issues(&response_ok.report, IssueCode::WorkloadMissingForOffering);
+    assert!(missing_ok.is_empty(), "неожиданные предупреждения: {:?}", missing_ok);
+}
+
+#[test]
+fn assignment_to_other_specialty_and_course_offering_blocks_confirmation() {
+    let mut additional = base_additional_sheets();
+    {
+        let subjects = sheet_mut(&mut additional, "Предметы");
+        subjects[1] = row(&["дизайнер", "2 курс", "Математика", "да", "2"]);
+    }
+    let service = new_service();
+    let response = preview_fixture(
+        &service,
+        &main_xlsx(&base_main_sheets()),
+        &additional_xlsx(&additional),
+    );
+    let spec = find_issues(&response.report, IssueCode::AssignmentSpecialtyMismatch);
+    assert!(!spec.is_empty());
+    assert!(spec.iter().all(|i| i.severity == Severity::Error));
+    let course = find_issues(&response.report, IssueCode::AssignmentCourseMismatch);
+    assert!(!course.is_empty());
+    assert!(course.iter().all(|i| i.severity == Severity::Error));
+    assert!(!response.report.summary.can_confirm);
+    let err = service.confirm(response.import_id).unwrap_err();
+    assert!(matches!(err, ServiceError::Blocked { .. }), "получено: {:?}", err);
+
+    let data = service.data(response.import_id).unwrap().dataset;
+    assert_eq!(data.assignments.len(), 1);
+    assert!(data.assignments[0].offering_id.is_some(), "назначение сохранено как в источнике");
+}
+
+#[test]
+fn alternative_teachers_block_confirmation_and_both_candidates_are_preserved() {
+    let mut additional = base_additional_sheets();
+    {
+        let assignments = sheet_mut(&mut additional, "Преподы актуально");
+        assignments[1][3] = Cell::from("Иванов Иван или Петров Пётр");
+    }
+    let service = new_service();
+    let response = preview_fixture(
+        &service,
+        &main_xlsx(&base_main_sheets()),
+        &additional_xlsx(&additional),
+    );
+    let ambiguous = find_issues(&response.report, IssueCode::AmbiguousTeacherChoice);
+    assert_eq!(ambiguous.len(), 1);
+    assert_eq!(ambiguous[0].severity, Severity::Error);
+    assert!(!response.report.summary.can_confirm);
+    let err = service.confirm(response.import_id).unwrap_err();
+    assert!(matches!(err, ServiceError::Blocked { .. }), "получено: {:?}", err);
+
+    let data = service.data(response.import_id).unwrap().dataset;
+    let assignment = &data.assignments[0];
+    assert!(assignment.alternative_teachers);
+    assert_eq!(assignment.teacher_ids.len(), 2);
+}
+
+#[test]
+fn main_room_with_unknown_capacity_stays_room_and_keeps_building() {
+    let mut main = base_main_sheets();
+    {
+        let rooms = sheet_mut(&mut main, MAIN_ROOM_SHEET);
+        rooms[0] = row(&["Кабинет", "Кол-во мест", "Кол-во мест"]);
+        rooms.push(row(&["Московская", "", ""]));
+        rooms.push(row(&["Ауд. 101", "много", ""]));
+        rooms.push(row(&["Ауд. 102", "20", ""]));
+        rooms.push(row(&["Ауд. 103", "", ""]));
+    }
+    let service = new_service();
+    let response = preview_fixture(
+        &service,
+        &main_xlsx(&main),
+        &additional_xlsx(&base_additional_sheets()),
+    );
+    assert_eq!(error_codes(&response.report), Vec::<IssueCode>::new());
+    let unknown = find_issues(&response.report, IssueCode::UnknownRoomCharacteristic);
+    assert!(unknown.iter().any(|i| i.severity == Severity::Warning
+        && i.sheet.as_deref() == Some(MAIN_ROOM_SHEET)
+        && i.row == Some(4)
+        && i.message.contains("Ауд. 101")));
+    assert!(!unknown.iter().any(|i| i.message.contains("Ауд. 102")));
+    assert!(unknown.iter().any(|i| i.severity == Severity::Warning
+        && i.row == Some(6)
+        && i.message.contains("Ауд. 103")
+        && i.message.contains("не указано количество мест")));
+
+    let data = service.data(response.import_id).unwrap().dataset;
+    let r101 = data.rooms.iter().find(|r| r.name == "Ауд. 101").expect("Ауд. 101 не должна исчезать");
+    assert_eq!(r101.capacity, None);
+    assert_eq!(r101.capacity_raw.as_deref(), Some("много"));
+    assert_eq!(r101.building.as_deref(), Some("Московская"));
+    let r102 = data.rooms.iter().find(|r| r.name == "Ауд. 102").expect("Ауд. 102 не должна исчезать");
+    assert_eq!(r102.capacity, Some(20));
+    assert_eq!(r102.building.as_deref(), Some("Московская"));
+    let r103 = data.rooms.iter().find(|r| r.name == "Ауд. 103").expect("Ауд. 103 не должна исчезать");
+    assert_eq!(r103.capacity, None);
+    assert_eq!(r103.capacity_raw, None);
+    assert_eq!(r103.building.as_deref(), Some("Московская"));
+    assert!(data.rooms.iter().all(|r| r.name != "Московская"));
 }
 
 // ----------------------------------------------------------------------

@@ -1299,7 +1299,7 @@ impl Builder {
             if teacher_ids.len() > 1 {
                 let names = parsed_teachers.names.join(", ");
                 if parsed_teachers.has_alternative {
-                    self.warn(IssueCode::AmbiguousTeacherChoice, &Ctx { column: "Преподаватель", ..base.clone() },
+                    self.error(IssueCode::AmbiguousTeacherChoice, &Ctx { column: "Преподаватель", ..base.clone() },
                         format!("В строке {} листа «Преподы актуально» указаны альтернативные преподаватели «{}» (через «или»). Сохранены оба варианта; требуется выбрать одного.", row_num, names));
                 } else {
                     self.warn(IssueCode::MultipleTeachers, &Ctx { column: "Преподаватель", ..base.clone() },
@@ -1353,7 +1353,14 @@ impl Builder {
                 _ => disc_id.clone(),
             };
             for (code, column, message) in resolved.warnings {
-                self.warn(code, &Ctx { column, ..base.clone() }, message);
+                if matches!(
+                    code,
+                    IssueCode::AssignmentSpecialtyMismatch | IssueCode::AssignmentCourseMismatch
+                ) {
+                    self.error(code, &Ctx { column, ..base.clone() }, message);
+                } else {
+                    self.warn(code, &Ctx { column, ..base.clone() }, message);
+                }
             }
             if let Some((code, column, message)) = resolved.error {
                 self.error(code, &Ctx { column, ..base.clone() }, message);
@@ -1372,7 +1379,7 @@ impl Builder {
                     }
                 }
                 if !bad_groups.is_empty() {
-                    self.warn(IssueCode::AssignmentCourseMismatch, &Ctx { column: "Группы, которые ведет преподаватель", ..base.clone() },
+                    self.error(IssueCode::AssignmentCourseMismatch, &Ctx { column: "Группы, которые ведет преподаватель", ..base.clone() },
                         format!("В строке {} листа «Преподы актуально» указан {}, но группы относятся к другому курсу: {}. Назначение сохранено как в источнике.", row_num, course_label(c), bad_groups.join("; ")));
                 }
             }
@@ -2025,13 +2032,76 @@ impl Builder {
         }
 
         let mut rows_read = 0usize;
-        let mut first_teacher_col = teacher_cols.first().and_then(|(c, _)| *c);
+        let shifted_cols = if optional_sheet {
+            None
+        } else {
+            match (c_year, c_course, c_groups, c_idx) {
+                (Some(cy), Some(cc), Some(cg), Some(ci)) => {
+                    Some((cy + 2, cc + 2, cg + 2, ci + 2, c_disc + 2))
+                }
+                _ => None,
+            }
+        };
         for row in first_data_row..sheet.row_count() {
-            // Фильтр строк данных: год набора 20xx, курс, индекс и дисциплина.
-            let year_raw = c_year.map(|c| clean_cell(sheet, row, c)).unwrap_or_default();
-            let course_raw = c_course.map(|c| clean_cell(sheet, row, c)).unwrap_or_default();
-            let index_raw = c_idx.map(|c| clean_cell(sheet, row, c)).unwrap_or_default();
-            let discipline_raw = clean_cell(sheet, row, c_disc);
+            let normal_year_raw = c_year.map(|c| clean_cell(sheet, row, c)).unwrap_or_default();
+            let normal_course_raw = c_course.map(|c| clean_cell(sheet, row, c)).unwrap_or_default();
+            let normal_groups_raw = c_groups.map(|c| clean_cell(sheet, row, c)).unwrap_or_default();
+            let normal_index_raw = c_idx.map(|c| clean_cell(sheet, row, c)).unwrap_or_default();
+            let normal_kind_raw = clean_cell(sheet, row, c_kind);
+            let normal_discipline_raw = clean_cell(sheet, row, c_disc);
+            let is_numeric_label = |s: &str| {
+                !s.is_empty()
+                    && s.chars()
+                        .all(|ch| ch.is_ascii_digit() || ch == '.' || ch == ',' || ch.is_whitespace())
+            };
+            let total_marker = [c_total1, c_total2, c_itogo]
+                .into_iter()
+                .flatten()
+                .any(|c| number_cell(sheet, row, c).is_some());
+            let normal_has_marker = !normal_year_raw.is_empty()
+                || !normal_course_raw.is_empty()
+                || !normal_groups_raw.is_empty()
+                || !normal_index_raw.is_empty()
+                || !normal_kind_raw.is_empty()
+                || total_marker;
+            let normal_candidate = !normal_discipline_raw.is_empty()
+                && !is_numeric_label(&normal_discipline_raw)
+                && normal_has_marker;
+            let shifted_candidate = shifted_cols
+                .map(|(sy, sc, sg, si, sd)| {
+                    let year_raw = clean_cell(sheet, row, sy);
+                    let course_raw = clean_cell(sheet, row, sc);
+                    let groups_raw = clean_cell(sheet, row, sg);
+                    let index_raw = clean_cell(sheet, row, si);
+                    let discipline_raw = clean_cell(sheet, row, sd);
+                    !discipline_raw.is_empty()
+                        && !is_numeric_label(&discipline_raw)
+                        && !index_raw.is_empty()
+                        && (!year_raw.is_empty()
+                            || !course_raw.is_empty()
+                            || !groups_raw.is_empty())
+                        && (parse_course(&course_raw).is_some()
+                            || parse_year(&year_raw).is_some())
+                })
+                .unwrap_or(false);
+
+            let (eff_year, eff_course, eff_groups, eff_idx, eff_disc, is_shifted) =
+                if optional_sheet {
+                    (None, None, None, None, c_disc, false)
+                } else if shifted_candidate {
+                    let (sy, sc, sg, si, sd) = shifted_cols.expect("shifted columns");
+                    (Some(sy), Some(sc), Some(sg), Some(si), sd, true)
+                } else if normal_candidate {
+                    (c_year, c_course, c_groups, c_idx, c_disc, false)
+                } else {
+                    continue;
+                };
+
+            let year_raw = eff_year.map(|c| clean_cell(sheet, row, c)).unwrap_or_default();
+            let course_raw = eff_course.map(|c| clean_cell(sheet, row, c)).unwrap_or_default();
+            let groups_raw = eff_groups.map(|c| clean_cell(sheet, row, c)).unwrap_or_default();
+            let index_raw = eff_idx.map(|c| clean_cell(sheet, row, c)).unwrap_or_default();
+            let discipline_raw = clean_cell(sheet, row, eff_disc);
             let year = parse_year(&year_raw);
             let course = parse_course(&course_raw);
             if optional_sheet {
@@ -2041,16 +2111,48 @@ impl Builder {
                 if dk.is_empty() || dk.starts_with("всего часов") || dk.starts_with("итого") {
                     continue;
                 }
-            } else if year.is_none() || course.is_none() || index_raw.is_empty() || discipline_raw.is_empty() {
-                continue;
             }
             rows_read += 1;
             let row_num = row as u32 + 1;
             let base = Ctx { file: file.to_string(), sheet: sheet_name, row: row_num, column: "Компоненты программы" };
+
+            // Не теряем строку нагрузки молча: некорректные/пустые
+            // обязательные значения сохраняются в отчёте и блокируют импорт,
+            // а сама строка остаётся в наборе с неизвестными полями (None).
+            if !optional_sheet {
+                if year_raw.is_empty() {
+                    self.error(IssueCode::MissingRequiredValue,
+                        &Ctx { column: "Год набора", ..base.clone() },
+                        format!("В строке {} листа «{}» для дисциплины «{}» не указан год набора.", row_num, sheet_name, discipline_raw));
+                } else if year.is_none() {
+                    self.error(IssueCode::InvalidYear,
+                        &Ctx { column: "Год набора", ..base.clone() },
+                        format!("В строке {} листа «{}» для дисциплины «{}» не удалось распознать год набора из значения «{}»; год сохранён как неизвестный (null).", row_num, sheet_name, discipline_raw, year_raw));
+                }
+                if course_raw.is_empty() {
+                    self.error(IssueCode::MissingRequiredValue,
+                        &Ctx { column: "Курс", ..base.clone() },
+                        format!("В строке {} листа «{}» для дисциплины «{}» не указан курс.", row_num, sheet_name, discipline_raw));
+                } else if course.is_none() {
+                    self.error(IssueCode::InvalidCourse,
+                        &Ctx { column: "Курс", ..base.clone() },
+                        format!("В строке {} листа «{}» для дисциплины «{}» не удалось распознать курс из значения «{}»; курс сохранён как неизвестный (null).", row_num, sheet_name, discipline_raw, course_raw));
+                }
+                if index_raw.is_empty() {
+                    self.error(IssueCode::MissingRequiredValue,
+                        &Ctx { column: "Индекс", ..base.clone() },
+                        format!("В строке {} листа «{}» для дисциплины «{}» не указан индекс.", row_num, sheet_name, discipline_raw));
+                }
+            }
+
             let Some(disc_id) = self.get_or_create_discipline(&discipline_raw, &base) else { continue };
 
             // Вид нагрузки.
-            let kind_raw = clean_cell(sheet, row, c_kind);
+            let kind_raw = if is_shifted {
+                String::new()
+            } else {
+                clean_cell(sheet, row, c_kind)
+            };
             let (kind, unknown_kind) = classify_workload_kind(&kind_raw, &discipline_raw);
             if unknown_kind {
                 let what = if kind_raw.is_empty() {
@@ -2063,9 +2165,21 @@ impl Builder {
             }
 
             // Преподаватели.
+            let row_teacher_cols: Vec<(Option<usize>, &'static str)> = if is_shifted {
+                let mut cols = Vec::new();
+                if let Some(c) = c_year {
+                    cols.push((Some(c), "1 семестр"));
+                }
+                if let Some(c) = c_course {
+                    cols.push((Some(c), "2 семестр"));
+                }
+                cols
+            } else {
+                teacher_cols.clone()
+            };
             let mut teacher_ids: Vec<String> = Vec::new();
             let mut raw_parts: Vec<String> = Vec::new();
-            for (col_opt, label) in &teacher_cols {
+            for (col_opt, label) in &row_teacher_cols {
                 let Some(col) = *col_opt else { continue };
                 let raw_t = clean_cell(sheet, row, col);
                 if raw_t.is_empty() {
@@ -2094,14 +2208,13 @@ impl Builder {
             }
             let teachers_raw = if raw_parts.is_empty() { None } else { Some(raw_parts.join(" | ")) };
             if teacher_ids.is_empty() {
-                let col_label = teacher_cols.first().map(|(_, l)| *l).unwrap_or("1 семестр");
+                let col_label = row_teacher_cols.first().map(|(_, l)| *l).unwrap_or("1 семестр");
                 let shown = teachers_raw.as_deref().unwrap_or("(пусто)");
                 self.warn(IssueCode::WorkloadWithoutTeacher, &Ctx { column: col_label, ..base.clone() },
                     format!("В строке {} листа «{}» для дисциплины «{}» не указан преподаватель (в источнике: «{}»).", row_num, sheet_name, discipline_raw, shown));
             }
 
             // Количество групп.
-            let groups_raw = c_groups.map(|c| clean_cell(sheet, row, c)).unwrap_or_default();
             let mut groups_count: Option<u32> = None;
             if !groups_raw.is_empty() {
                 match leading_u32(&groups_raw) {
@@ -2135,7 +2248,6 @@ impl Builder {
                 total_hours: value_or_none(c_itogo),
                 source: SourceRef { file: file.to_string(), sheet: sheet_name.to_string(), row: row_num },
             });
-            let _ = &mut first_teacher_col;
         }
         self.bump_rows(sheet_name, rows_read);
     }
@@ -2167,21 +2279,40 @@ impl Builder {
             }
             let row_num = row as u32 + 1;
             let cap_raws: Vec<String> = cap_cols.iter().map(|&c| clean_cell(sheet, row, c)).filter(|s| !s.is_empty()).collect();
-            let mut capacity: Option<u32> = None;
-            let mut raw_parts: Vec<String> = Vec::new();
-            for raw in &cap_raws {
-                if let Some(n) = leading_u32(raw) {
-                    capacity = Some(capacity.unwrap_or(0).saturating_add(n));
-                    raw_parts.push(raw.clone());
-                }
-            }
-            if capacity.is_none() {
-                // Строка-раздел (например, «Московская», «Цветной бульвар»).
+            let row_len = sheet.rows.get(row).map(|r| r.len()).unwrap_or(0);
+            let has_other_data = (1..row_len).any(|c| !clean_cell(sheet, row, c).is_empty());
+            let lower_name = fold(&name);
+            let looks_like_room = lower_name.starts_with("ауд")
+                || lower_name.starts_with("каб")
+                || name.chars().any(|c| c.is_ascii_digit());
+            if cap_raws.is_empty() && !has_other_data && !looks_like_room {
+                // Строка-раздел (например, «Московская», «Цветной бульвар»):
+                // в ней заполнено только название корпуса.
                 current_building = Some(name);
                 continue;
             }
+            let mut capacity: Option<u32> = None;
+            let mut nonnumeric = false;
+            for raw in &cap_raws {
+                match leading_u32(raw) {
+                    Some(n) => capacity = Some(capacity.unwrap_or(0).saturating_add(n)),
+                    None => nonnumeric = true,
+                }
+            }
+            if nonnumeric {
+                capacity = None;
+            }
             rows_read += 1;
-            let capacity_raw = if raw_parts.is_empty() { None } else { Some(raw_parts.join(" / ")) };
+            let ctx = Ctx { file: file.to_string(), sheet: SH, row: row_num, column: "Кол-во мест" };
+            if capacity.is_none() {
+                let message = if cap_raws.is_empty() {
+                    format!("Для аудитории «{}» (строка {}) не указано количество мест; характеристика сохранена как неизвестная (null).", name, row_num)
+                } else {
+                    format!("Для аудитории «{}» (строка {}) не удалось распознать количество мест из значения «{}»; характеристика сохранена как неизвестная (null).", name, row_num, cap_raws.join(" / "))
+                };
+                self.warn(IssueCode::UnknownRoomCharacteristic, &ctx, message);
+            }
+            let capacity_raw = if cap_raws.is_empty() { None } else { Some(cap_raws.join(" / ")) };
             let room = Room {
                 id: String::new(),
                 name: name.clone(),
@@ -2195,7 +2326,6 @@ impl Builder {
                 days: Vec::new(),
                 sources: vec![SourceRef { file: file.to_string(), sheet: SH.to_string(), row: row_num }],
             };
-            let ctx = Ctx { file: file.to_string(), sheet: SH, row: row_num, column: "Кол-во мест" };
             self.add_room(room, &ctx);
         }
         self.bump_rows(SH, rows_read);
@@ -2212,25 +2342,19 @@ impl Builder {
         let _ = main_file;
 
         // 1. Покрытие предложений учебного плана нагрузкой основного файла.
+        // Учитываем не только дисциплину и курс, но и специальность строки
+        // нагрузки (если её можно определить по индексу/коду группы).
         let mut warns: Vec<Issue> = Vec::new();
         for o in &self.dataset.offerings {
             if self.discipline_key(&o.discipline_id).is_empty() {
                 continue;
             }
-            let rows: Vec<&WorkloadItem> = self
-                .dataset
-                .workload
-                .iter()
-                .filter(|w| w.discipline_id.as_deref() == Some(o.discipline_id.as_str()))
-                .collect();
-            let missing = if rows.is_empty() {
-                true
-            } else if let Some(c) = o.course {
-                rows.iter().any(|w| w.course.is_some()) && !rows.iter().any(|w| w.course == Some(c))
-            } else {
-                false
-            };
-            if missing {
+            let covered = self.dataset.workload.iter().any(|w| {
+                w.discipline_id.as_deref() == Some(o.discipline_id.as_str())
+                    && (o.course.is_none() || w.course.is_none() || w.course == o.course)
+                    && self.workload_specialty_compatible(o, w)
+            });
+            if !covered {
                 let dname = self.discipline_name(&o.discipline_id);
                 let course = o.course.map(course_label).unwrap_or_else(|| "—".to_string());
                 warns.push(Issue::warning(
@@ -2249,6 +2373,8 @@ impl Builder {
         self.issues.extend(warns);
 
         // 2. Расхождение преподавателей между файлами.
+        // Сравниваем полные идентификаторы преподавателей: совпадение только
+        // фамилии или частичное пересечение списков не считается совпадением.
         let mut warns: Vec<Issue> = Vec::new();
         for a in &self.dataset.assignments {
             let Some(oid) = a.offering_id.as_deref() else { continue };
@@ -2258,18 +2384,21 @@ impl Builder {
                 .dataset
                 .workload
                 .iter()
-                .filter(|w| w.discipline_id.as_deref() == Some(o.discipline_id.as_str()) && w.course == Some(course))
+                .filter(|w| {
+                    w.discipline_id.as_deref() == Some(o.discipline_id.as_str())
+                        && w.course == Some(course)
+                        && self.workload_specialty_compatible(o, w)
+                })
                 .collect();
             if rows.is_empty() {
                 continue;
             }
-            let wl_surnames: BTreeSet<String> = rows
+            let wl_ids: BTreeSet<String> = rows
                 .iter()
-                .flat_map(|w| w.teacher_ids.iter())
-                .filter_map(|tid| self.teacher_surname(tid))
+                .flat_map(|w| w.teacher_ids.iter().cloned())
                 .collect();
-            let as_surnames: BTreeSet<String> = a.teacher_ids.iter().filter_map(|tid| self.teacher_surname(tid)).collect();
-            if wl_surnames.is_empty() || as_surnames.is_empty() || !wl_surnames.is_disjoint(&as_surnames) {
+            let as_ids: BTreeSet<String> = a.teacher_ids.iter().cloned().collect();
+            if wl_ids.is_empty() || as_ids.is_empty() || wl_ids == as_ids {
                 continue;
             }
             let dname = self.discipline_name(&o.discipline_id);
@@ -2285,19 +2414,168 @@ impl Builder {
                     row_num,
                     dname,
                     course_label(course),
-                    as_surnames.into_iter().collect::<Vec<_>>().join(", "),
-                    wl_surnames.into_iter().collect::<Vec<_>>().join(", ")
+                    self.teacher_names_for_ids(&as_ids),
+                    self.teacher_names_for_ids(&wl_ids)
                 ),
             ));
         }
         self.issues.extend(warns);
     }
 
-    fn teacher_surname(&self, teacher_id: &str) -> Option<String> {
-        let t = self.dataset.teachers.iter().find(|t| t.id == teacher_id)?;
-        let first = t.full_name.split_whitespace().next()?;
-        Some(fold(first).trim_matches(|c: char| !c.is_alphanumeric() && c != '-').to_string())
+    fn teacher_names_for_ids(&self, ids: &BTreeSet<String>) -> String {
+        let mut names: Vec<String> = ids
+            .iter()
+            .map(|id| {
+                self.dataset
+                    .teachers
+                    .iter()
+                    .find(|t| &t.id == id)
+                    .map(|t| t.full_name.clone())
+                    .unwrap_or_else(|| id.clone())
+            })
+            .collect();
+        names.sort();
+        names.join(", ")
     }
+
+    /// Коды/названия специальности, которые могут встречаться в «Индексе»
+    /// строки нагрузки (например, «КБ/ИИ», «РПО», «КГД», «ИМ»).
+    fn offering_specialty_tokens(&self, specialty: &str) -> BTreeSet<String> {
+        let spec_key = specialty_key(specialty);
+        if spec_key.is_empty() {
+            return BTreeSet::new();
+        }
+        let mut tokens = specialty_alias_tokens(&spec_key);
+        for g in &self.dataset.groups {
+            if specialty_key(&g.specialty) == spec_key {
+                if let Some(code) = group_code_from_name(&g.name) {
+                    tokens.insert(code);
+                }
+            }
+        }
+        tokens
+    }
+
+    fn known_specialty_tokens(&self) -> BTreeSet<String> {
+        let mut known = BTreeSet::new();
+        for g in &self.dataset.groups {
+            if let Some(code) = group_code_from_name(&g.name) {
+                known.insert(code);
+            }
+            known.extend(specialty_alias_tokens(&specialty_key(&g.specialty)));
+        }
+        for o in &self.dataset.offerings {
+            known.extend(specialty_alias_tokens(&specialty_key(&o.specialty)));
+        }
+        known
+    }
+
+    /// Совместима ли строка нагрузки с предложением по специальности.
+    /// Если специальность строки надёжно определить нельзя (например,
+    /// «Индекс 1» или «ОП.09»), строка не отбрасывается.
+    fn workload_specialty_compatible(&self, o: &Offering, w: &WorkloadItem) -> bool {
+        let expected = self.offering_specialty_tokens(&o.specialty);
+        if expected.is_empty() {
+            return true;
+        }
+        let tokens = workload_index_tokens(w.index_raw.as_deref());
+        if tokens.is_empty() {
+            return true;
+        }
+        let known = self.known_specialty_tokens();
+        let recognized: Vec<&String> = tokens
+            .iter()
+            .filter(|t| known.contains(*t) || is_specialty_code_token(t) || is_specialty_name_token(t))
+            .collect();
+        if recognized.is_empty() {
+            return true;
+        }
+        recognized.iter().any(|t| expected.contains(*t))
+    }
+}
+
+/// Код группы из названия вида `26/КБ 1` → `кб`.
+fn group_code_from_name(name: &str) -> Option<String> {
+    let (_, rest) = name.split_once('/')?;
+    let token = rest.split_whitespace().next()?;
+    let code: String = fold(token)
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    if code.is_empty() {
+        None
+    } else {
+        Some(code)
+    }
+}
+
+/// Токены специальности для сопоставления с кодами групп/индексами нагрузки.
+fn specialty_alias_tokens(spec_key: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    if spec_key.is_empty() {
+        return out;
+    }
+    out.insert(spec_key.to_string());
+    if spec_key.contains("кибербез") {
+        out.insert("кб".to_string());
+    }
+    if spec_key.contains("искусствен") || spec_key.contains("искуствен") {
+        out.insert("ии".to_string());
+    }
+    if spec_key.contains("дизайн") {
+        out.insert("кгд".to_string());
+    }
+    if spec_key.contains("реклам") {
+        out.insert("им".to_string());
+    }
+    if spec_key.contains("юрист") {
+        out.insert("цю".to_string());
+    }
+    if spec_key.starts_with("рпо") || spec_key.contains("программ") {
+        out.insert("рпо".to_string());
+    }
+    out
+}
+
+/// Короткий буквенный код специальности (например, `КБ`, `ИИ`, `КГД`, `ИМ`).
+fn is_specialty_code_token(token: &str) -> bool {
+    let count = token.chars().count();
+    (2..=4).contains(&count)
+        && token.chars().all(|c| c.is_alphabetic())
+        && !matches!(token, "да" | "нет")
+}
+
+/// Название специальности (полное или основа слова), даже если её нет
+/// в справочнике групп/предложений конкретного набора.
+fn is_specialty_name_token(token: &str) -> bool {
+    ["программ", "дизайн", "реклам", "юрист", "кибербез", "искусствен", "искуствен"]
+        .iter()
+        .any(|root| token.contains(root))
+}
+
+/// Токены столбца «Индекс» строки нагрузки: `РПО`, `КБ/ИИ`, `ИМ 1 к` и т.п.
+fn workload_index_tokens(index_raw: Option<&str>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let Some(raw) = index_raw else { return out };
+    let text = fold(&clean_text(raw));
+    if text.is_empty() {
+        return out;
+    }
+    out.insert(text.clone());
+    for part in text.split(|c: char| matches!(c, '/' | '\\' | ',' | ';')) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        out.insert(part.to_string());
+        if let Some(first) = part.split_whitespace().next() {
+            let token: String = first.chars().filter(|c| c.is_alphanumeric()).collect();
+            if !token.is_empty() {
+                out.insert(token);
+            }
+        }
+    }
+    out
 }
 
 /// Результат сопоставления назначения с предложением.
