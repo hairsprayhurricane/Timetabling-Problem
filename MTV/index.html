@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Timetabling - расписание</title>
+  <link rel="stylesheet" href="src/styles.css">
+  <link rel="stylesheet" href="src/theme.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><span>Timetabling</span></div>
+      <button class="nav-item" data-page="home"><img class="nav-icon" src="assets/icons/main.svg" alt="">Главная</button>
+      <button class="nav-item" data-page="import"><img class="nav-icon" src="assets/icons/tasks.svg" alt="">Импорт данных</button>
+      <button class="nav-item" data-page="data"><img class="nav-icon" src="assets/icons/books.svg" alt="">Исходные данные</button>
+      <button class="nav-item active" data-page="schedule"><img class="nav-icon" src="assets/icons/line.svg" alt="">Расписание</button>
+      <div class="sidebar-bottom"><span class="server-dot"></span>Локальный режим<small>v0.1 MVP</small></div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h1 id="page-title">Расписание</h1></div></header>
+
+      <!-- Главная страница -->
+      <section class="page" data-view="home" hidden>
+        <div class="content"><div class="welcome"><div><div class="eyebrow">ДОБРО ПОЖАЛОВАТЬ</div><h2>Соберите расписание<br>для вашей группы</h2><p>Загрузите таблицы, проверьте данные и получите готовую недельную сетку.</p><button class="btn btn-primary" data-page="import">Начать с импорта</button></div><div class="welcome-art">▦<span>✦</span></div></div><div class="section-title"><h3>Текущий проект</h3><span id="home-readiness" class="badge success-badge">✓ Готово к генерации</span></div><div class="stats"><div class="stat"><span>Группа</span><b id="home-group">ИСП-21</b></div><div class="stat"><span>Курс</span><b id="home-course">2 курс</b></div><div class="stat"><span>Учебная неделя</span><b id="home-week">12</b></div><div class="stat"><span>Дисциплины</span><b>18</b></div><div class="stat"><span>Преподаватели</span><b>35</b></div><div class="stat"><span>Необходимых пар</span><b>28</b></div><div class="stat"><span>Доступных аудиторий</span><b>17</b></div></div><div class="toolbar"><button class="btn btn-light" data-page="import">Импорт данных</button><button class="btn btn-light" data-page="data">Просмотреть данные</button><button class="btn btn-primary" data-page="schedule">Составить расписание</button></div></div>
+      </section>
+
+      <!-- Импорт файлов -->
+      <section class="page" data-view="import" hidden>
+        <div class="content narrow"><div class="page-intro"><div><h2>Загрузите исходные таблицы</h2><p>Добавьте файлы и отправьте их на обработку.</p></div><span class="step">ШАГ 1 ИЗ 3</span></div><label class="dropzone" id="dropzone"><input id="file-input" type="file" multiple accept=".pdf,.ods,.xlsx,.xls,.csv"><div class="upload-icon">↥</div><b>Перетащите файлы сюда</b><span>или нажмите, чтобы выбрать их на компьютере</span><small>PDF, ODS, XLSX, XLS и CSV</small></label><div class="section-title"><h3>Добавленные файлы <em id="file-count">0</em></h3><span>Требуется 2 таблицы</span></div><div id="file-list"></div><div class="info-box"><b>Что нужно загрузить?</b><span>Основную таблицу и таблицу с графиком нагрузки преподавателей.</span></div><button class="btn btn-primary import-btn" id="import-btn" disabled>Импортировать данные →</button></div>
+      </section>
+
+      <!-- Исходные данные -->
+      <section class="page" data-view="data" hidden><div class="content"><div class="page-intro"><div><h2>Результат импорта</h2><p>Просмотрите записи, найденные в исходных файлах.</p></div><span class="badge success-badge">✓ Проверка пройдена</span></div><div class="data-grid"><div class="data-card"><div class="card-icon">▦</div><div><b>Учебные группы</b><strong>12</strong><span>Данные доступны для просмотра</span></div><button>Открыть →</button></div><div class="data-card"><div class="card-icon">▦</div><div><b>Преподаватели</b><strong>35</strong><span>Данные доступны для просмотра</span></div><button>Открыть →</button></div><div class="data-card"><div class="card-icon">▦</div><div><b>Дисциплины</b><strong>48</strong><span>Данные доступны для просмотра</span></div><button>Открыть →</button></div><div class="data-card"><div class="card-icon">▦</div><div><b>Аудитории</b><strong>17</strong><span>Данные доступны для просмотра</span></div><button>Открыть →</button></div><div class="data-card"><div class="card-icon">▦</div><div><b>Учебная нагрузка</b><strong>186</strong><span>Данные доступны для просмотра</span></div><button>Открыть →</button></div></div></div></section>
+
+      <!-- Расписание. Чтобы изменить его вручную, редактируйте карточки .lesson ниже -->
+      <section class="page" data-view="schedule">
+        <div class="content"><section class="context-row"><div><div class="select-label">ГРУППА</div><select id="group"><option>ИСП-21</option><option>ИСП-22</option></select></div><div><div class="select-label">НЕДЕЛЯ</div><select id="week"><option>16 - 22 марта 2026</option><option>23 - 29 марта 2026</option></select></div><div class="context-note"><b>2 курс</b><span>24 студента · корпус 2</span></div><button class="btn btn-primary" id="generate">✦ Составить расписание</button></section><section class="stats"><div class="stat"><span>Всего требуется</span><b>28</b></div><div class="stat"><span>Размещено</span><b class="success" id="placed-count">6</b></div><div class="stat"><span>Не размещено</span><b class="warning" id="missing-count">22</b></div><div class="stat"><span>Предупреждения</span><b class="danger">2</b></div></section><div class="schedule-head"><div><h2>Неделя 12</h2><p>16 - 20 марта 2026 · черновик</p></div><div class="toolbar"><button class="btn btn-light" id="csv">⇩ Экспорт CSV</button><button class="btn btn-dark" id="save">Сохранить</button></div></div><div class="calendar" id="calendar"><div class="corner">ПАРА</div><div class="day-head">Понедельник<small>16 МАРТА</small></div><div class="day-head">Вторник<small>17 МАРТА</small></div><div class="day-head">Среда<small>18 МАРТА</small></div><div class="day-head">Четверг<small>19 МАРТА</small></div><div class="day-head">Пятница<small>20 МАРТА</small></div>
+          <div class="period"><b>1</b><span>08:30-09:50</span></div><div class="cell" data-day="0" data-period="0"><div class="lesson blue" draggable="true" data-lesson="0"><strong>Математика</strong><span>Лекция</span><small>Иванова А. В.</small><small>ауд. 204</small></div></div><div class="cell empty" data-day="1" data-period="0"></div><div class="cell empty" data-day="2" data-period="0"></div><div class="cell empty" data-day="3" data-period="0"></div><div class="cell empty" data-day="4" data-period="0"></div>
+          <div class="period"><b>2</b><span>10:00-11:20</span></div><div class="cell empty" data-day="0" data-period="1"></div><div class="cell" data-day="1" data-period="1"><div class="lesson green" draggable="true" data-lesson="2"><strong>Русский язык</strong><span>Практика</span><small>Соколова Е. Н.</small><small>ауд. 106</small></div></div><div class="cell empty" data-day="2" data-period="1"></div><div class="cell empty" data-day="3" data-period="1"></div><div class="cell empty" data-day="4" data-period="1"></div>
+          <div class="period"><b>3</b><span>11:50-13:10</span></div><div class="cell" data-day="0" data-period="2"><div class="lesson purple" draggable="true" data-lesson="1"><strong>Веб-разработка</strong><span>Практика</span><small>Петров И. С.</small><small>ауд. 315</small></div></div><div class="cell empty" data-day="1" data-period="2"></div><div class="cell empty" data-day="2" data-period="2"></div><div class="cell empty" data-day="3" data-period="2"></div><div class="cell" data-day="4" data-period="2"><div class="lesson blue" draggable="true" data-lesson="5"><strong>Базы данных</strong><span>Лекция</span><small>Петров И. С.</small><small>ауд. 315</small></div></div>
+          <div class="period"><b>4</b><span>13:20-14:40</span></div><div class="cell empty" data-day="0" data-period="3"></div><div class="cell empty" data-day="1" data-period="3"></div><div class="cell" data-day="2" data-period="3"><div class="lesson orange" draggable="true" data-lesson="3"><strong>Основы алгоритмизации</strong><span>Лабораторная</span><small>Ким Д. Р.</small><small>ауд. 211</small></div></div><div class="cell empty" data-day="3" data-period="3"></div><div class="cell empty" data-day="4" data-period="3"></div>
+          <div class="period"><b>5</b><span>14:50-16:10</span></div><div class="cell empty" data-day="0" data-period="4"></div><div class="cell empty" data-day="1" data-period="4"></div><div class="cell empty" data-day="2" data-period="4"></div><div class="cell" data-day="3" data-period="4"><div class="lesson cyan" draggable="true" data-lesson="4"><strong>Английский язык</strong><span>Практика</span><small>Орлова Н. В.</small><small>Онлайн</small></div></div><div class="cell empty" data-day="4" data-period="4"></div>
+        </div></div>
+      </section>
+    </main>
+  </div>
+  <script src="src/api.js"></script><script src="src/app.js"></script>
+</body>
+</html>
