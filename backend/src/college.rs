@@ -29,17 +29,24 @@ pub async fn seed(pool: &SqlitePool, database: &Path) -> Result<(), Box<dyn Erro
         .fetch_optional(&mut *tx).await?;
     let existing = if let Some((revision, original)) = previous {
         let old: Catalog = serde_json::from_str(&original)?;
-        if old.version.max(1) >= data.version || !compatible(&old, &data) { return Ok(()); }
+        if old.version.max(1) >= data.version { return Ok(()); }
+        let campuses_only = old.version == 2 && data.version == 3;
+        if !campuses_only && !compatible(&old, &data) { return Ok(()); }
         let assignments = read_assignments(&mut tx).await?;
-        let locked = locked_assignments(&mut tx, data.lessons.len()).await?;
-        for &a in &assignments {
-            let index = a.lesson as usize;
-            let newer = &data.lessons[index];
-            if newer.online != a.room.is_none() || !newer.slots.contains(&(a.slot as usize))
-                || !newer.teachers.contains(&(a.teacher as usize)) {
-                data.lessons[index] = old.lessons[index].clone();
+        if campuses_only {
+            data = add_campuses(old, data);
+            if !data.valid() { return Err(io::Error::other("Invalid college campus metadata").into()); }
+        } else {
+            for &a in &assignments {
+                let index = a.lesson as usize;
+                let newer = &data.lessons[index];
+                if newer.online != a.room.is_none() || !newer.slots.contains(&(a.slot as usize))
+                    || !newer.teachers.contains(&(a.teacher as usize)) {
+                    data.lessons[index] = old.lessons[index].clone();
+                }
             }
         }
+        let locked = locked_assignments(&mut tx, data.lessons.len()).await?;
         Some((revision, assignments, locked))
     } else { None };
     tx.commit().await?;
@@ -66,8 +73,38 @@ pub async fn seed(pool: &SqlitePool, database: &Path) -> Result<(), Box<dyn Erro
     Ok(())
 }
 
+fn add_campuses(mut saved: Catalog, imported: Catalog) -> Catalog {
+    // Merge the campus data by identity even when a CSV upload changed which
+    // teachers are in the saved catalog. Existing resource IDs stay stable.
+    for group in &mut saved.groups {
+        if let Some(source) = imported.groups.iter().find(|source| source.code == group.code) {
+            group.building = source.building;
+        }
+    }
+    for teacher in &mut saved.teachers {
+        if let Some(source) = imported.teachers.iter().find(|source| source.name == teacher.name) {
+            teacher.building_slots.clone_from(&source.building_slots);
+        }
+    }
+    for mut room in imported.rooms {
+        if let Some(existing) = saved.rooms.iter_mut().find(|existing| existing.name == room.name) {
+            existing.building = room.building;
+        } else {
+            room.preferred = room.preferred.map(|preferred| preferred.and_then(|id| {
+                saved.groups.iter().position(|group| group.code == imported.groups[id].code)
+            }));
+            saved.rooms.push(room);
+        }
+    }
+    for warning in imported.warnings {
+        if !saved.warnings.contains(&warning) { saved.warnings.push(warning); }
+    }
+    saved.version = imported.version;
+    saved
+}
+
 fn compatible(old: &Catalog, new: &Catalog) -> bool {
-    old.groups.len() == new.groups.len() && old.rooms.len() == new.rooms.len()
+    old.groups.len() == new.groups.len() && old.rooms.len() <= new.rooms.len()
         && old.lessons.len() == new.lessons.len() && old.teachers.len() <= new.teachers.len()
         && old.groups.iter().zip(&new.groups).all(|(a, b)| a.code == b.code && a.students == b.students)
         && old.rooms.iter().zip(&new.rooms).all(|(a, b)| a.name == b.name && a.capacity == b.capacity
@@ -181,7 +218,7 @@ fn apply_staffing(catalog: &mut Catalog, rows: Vec<StaffingRow>) -> Result<bool,
             let id = catalog.teachers.iter().position(|teacher| teacher.name.to_lowercase() == normalized)
                 .unwrap_or_else(|| {
                     let id = catalog.teachers.len();
-                    catalog.teachers.push(Teacher { name, note: String::new(), slots: Vec::new() });
+                    catalog.teachers.push(Teacher { name, note: String::new(), slots: Vec::new(), building_slots: Default::default() });
                     id
                 });
             teachers.push(id);

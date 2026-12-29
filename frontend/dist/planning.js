@@ -75,7 +75,7 @@ export function attachPlanning({ groupSlots, onChanged }) {
     const mode = {
       teacher: record ? 'Преподаватель' : 'Новый преподаватель',
       room: record?.title,
-      work: record ? 'Изменить нагрузку' : 'Добавить нагрузку',
+      work: record ? 'Изменить недельную нагрузку' : 'Добавить дисциплину на неделю',
     }[type]
     editor = {
       type, id: record?.id,

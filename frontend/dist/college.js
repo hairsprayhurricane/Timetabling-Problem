@@ -10,9 +10,10 @@ function dayList(slots) {
   return [...new Set(slots.map((slot) => Math.floor(slot / 8)))].map((day) => days[day].toLowerCase()).join(', ')
 }
 
-function explain(reason, lesson, teachers, groups) {
+function explain(reason, lesson, teachers, groups, booked) {
   const allowed = dayList(lesson.slots)
-  const names = lesson.teachers.filter((id) => !teachers[id].name.includes(' или ')).map((id) => teachers[id].name).join(', ')
+  const candidates = lesson.teachers.filter((id) => !teachers[id].name.includes(' или '))
+  const names = candidates.map((id) => teachers[id].name).join(', ')
   if (reason === 'college_teacher') return lesson.clarification || 'Укажите преподавателя для этой дисциплины и группы.'
   if (reason === 'college_teacher_unavailable') {
     const available = lesson.teachers.map((id) => `${teachers[id].name}: ${dayList(teachers[id].slots) || 'нет доступных дней'}`).join(' · ')
@@ -24,6 +25,20 @@ function explain(reason, lesson, teachers, groups) {
     return `Подтвердите доступную аудиторию на ${count} мест${lesson.kind === 'NO_PC' ? '' : ` класса ${lesson.kind}`}.`
   }
   if (reason === 'placed_review') return lesson.clarification
+  const teacherSlots = candidates.map((id) => {
+    const compatible = teachers[id].slots.filter((slot) => lesson.slots.includes(slot))
+    return { name: teachers[id].name, compatible, full: compatible.length > 0 && compatible.every((slot) => booked[id].has(slot)) }
+  }).filter(({ compatible }) => compatible.length > 0)
+  if (teacherSlots.length && teacherSlots.every(({ full }) => full)) {
+    const capacity = teacherSlots.map(({ name, compatible }) => `${name} — заняты все допустимые слоты (${compatible.length})`).join(' · ')
+    if (lesson.source === 'Предметы!E88') {
+      return `Для этих занятий указан вторник. ${capacity}. Уточните другой день или подтвердите, какие группы можно объединить.`
+    }
+    if (['Предметы!E20', 'Предметы!E21'].includes(lesson.source)) {
+      return `${capacity}. По плану «Многостраничный дизайн» начинается после «Допечатной подготовки». Укажите неделю перехода для группы.`
+    }
+    return `${capacity}. Уточните дополнительные пары преподавателя или кому можно передать часть нагрузки.`
+  }
   if (lesson.source === 'Предметы!E88') {
     return `В графике занятия ограничены вторником${names ? ` (${names})` : ''}. Уточните другой день или подтвердите, какие группы можно объединить на эту дисциплину.`
   }
@@ -34,6 +49,7 @@ function explain(reason, lesson, teachers, groups) {
 }
 
 export async function attachCollege(open) {
+  const campus = byId('college-campus')
   const view = byId('college-view')
   const person = byId('college-person')
   const monday = byId('college-monday')
@@ -43,13 +59,15 @@ export async function attachCollege(open) {
   const excel = byId('college-excel')
   const staffingForm = byId('college-staffing-form')
   const staffingImport = byId('college-staffing-import')
-  let template
+  let template, booked
 
   async function load() {
     try {
       const saved = await request('/college/template')
       if (!saved) return false
       template = saved
+      booked = template.catalog.teachers.map(() => new Set())
+      for (const assignment of template.assignments) booked[assignment.teacher].add(assignment.slot)
       showMessage(byId('college-error'))
       return true
     } catch (error) {
@@ -60,12 +78,36 @@ export async function attachCollege(open) {
 
   function people() {
     const previous = person.value
-    person.innerHTML = template.catalog[view.value].map((entry, index) => option(index, entry.code ?? entry.name)).join('')
-    if (previous !== '' && Number(previous) < person.options.length) person.value = previous
+    const type = view.value
+    const building = Number(campus.value)
+    const { groups, lessons } = template.catalog
+    const teachers = new Set()
+    if (building && type === 'teachers') {
+      const servesCampus = (lesson) => lesson.groups.some((group) => groups[group].building === building)
+      for (const lesson of lessons) {
+        if (servesCampus(lesson)) lesson.teachers.forEach((id) => teachers.add(id))
+      }
+      for (const assignment of template.assignments) {
+        if (servesCampus(lessons[assignment.lesson])) teachers.add(assignment.teacher)
+      }
+    }
+    const entries = template.catalog[type].flatMap((entry, id) => {
+      const match = !building || (type === 'teachers' ? teachers.has(id) && !entry.name.includes(' или ') : entry.building === building)
+      return match ? [option(id, entry.code ?? entry.name)] : []
+    })
+    person.innerHTML = entries.join('')
+    person.disabled = entries.length === 0
+    if ([...person.options].some((entry) => entry.value === previous)) person.value = previous
+    byId('college-scope').textContent = building ? {
+      groups: `Групп корпуса · ${entries.length}. Показана полная неделя группы.`,
+      teachers: `Преподавателей групп корпуса · ${entries.length}. Показана полная неделя преподавателя.`,
+      rooms: `Аудиторий корпуса · ${entries.length}.`,
+    }[type] : ''
     render()
   }
 
   function selected(assignment, id, type = view.value) {
+    if (type === 'rooms') return assignment.room === id
     return type === 'groups' ? template.catalog.lessons[assignment.lesson].groups.includes(id) : assignment.teacher === id
   }
 
@@ -79,8 +121,10 @@ export async function attachCollege(open) {
   function lessonLabels(assignment, type) {
     const { groups, rooms, teachers, lessons } = template.catalog
     const lesson = lessons[assignment.lesson]
-    return [lesson.subject, type === 'groups' ? teachers[assignment.teacher].name : lesson.groups.map((g) => groups[g].code).join(', '),
-      assignment.room === null ? 'Онлайн' : rooms[assignment.room].name]
+    const groupNames = lesson.groups.map((g) => groups[g].code).join(', ')
+    const teacher = teachers[assignment.teacher].name
+    if (type === 'rooms') return [lesson.subject, groupNames, teacher]
+    return [lesson.subject, type === 'groups' ? teacher : groupNames, assignment.room === null ? 'Онлайн' : rooms[assignment.room].name]
   }
 
   function clarifications(id, forGroup = true) {
@@ -89,7 +133,7 @@ export async function attachCollege(open) {
     const belongs = (lesson) => (forGroup ? lesson.groups : lesson.teachers).includes(id)
     function add(index, reason) {
       const lesson = lessons[index]
-      const question = explain(reason, lesson, teachers, groups)
+      const question = explain(reason, lesson, teachers, groups, booked)
       const key = [lesson.subject, lesson.source, lesson.teacher_source, reason, question].join('\0')
       if (!items.has(key)) items.set(key, { lesson, reason, question, indexes: [] })
       items.get(key).indexes.push(index)
@@ -105,15 +149,28 @@ export async function attachCollege(open) {
 
   function render() {
     const id = Number(person.value)
-    const { groups, rooms, teachers, lessons, warnings } = template.catalog
+    const { groups, rooms, lessons, warnings } = template.catalog
     const forGroup = view.value === 'groups'
-    const entry = forGroup ? groups[id] : teachers[id]
-    if (!entry) return
+    const forRoom = view.value === 'rooms'
+    const entry = person.value === '' ? undefined : template.catalog[view.value][id]
+    if (!entry) {
+      byId('college-label').textContent = 'В этом корпусе нет записей'
+      byId('college-summary').textContent = ''
+      byId('college-remaining').hidden = true
+      grid.replaceChildren()
+      return
+    }
     const assigned = new Map(template.assignments.filter((a) => selected(a, id)).map((a) => [a.slot, a]))
-    const items = clarifications(id, forGroup)
+    const items = forRoom ? [] : clarifications(id, forGroup)
     const remaining = items.filter((item) => item.reason !== 'placed_review').reduce((n, item) => n + item.indexes.length, 0)
     byId('college-label').textContent = entry.code ?? entry.name
-    byId('college-summary').textContent = `${forGroup ? `${entry.year} курс · ${entry.students} чел. · ` : ''}${assigned.size} пар в сетке${remaining ? ` · ${remaining} не размещено` : ''}`
+    const details = forGroup ? [`${entry.year} курс`, `${entry.students} чел.`] : []
+    if (entry.building) details.push(`Корпус ${entry.building}`)
+    if (forRoom) details.push(`${entry.capacity} мест`, entry.computer_seats === null ? 'ПК не подтверждены' : `ПК · ${entry.computer_seats}`)
+    if (forRoom && !entry.slots.length) details.push('Доступные пары не подтверждены')
+    details.push(`Пар в сетке · ${assigned.size}`)
+    if (remaining) details.push(`Не размещено · ${remaining}`)
+    byId('college-summary').textContent = details.join(' · ')
     grid.innerHTML = `<thead><tr><th scope="col">Пара</th>${days.map((day, i) => `<th scope="col"><span class="day-head">${day}<small>${dateLabel(i)}</small></span></th>`).join('')}</tr></thead><tbody>${intervals.map((time, pair) => {
       const cells = days.map((_, day) => {
         const a = assigned.get(day * 8 + pair)
@@ -142,13 +199,13 @@ export async function attachCollege(open) {
   }
 
   function reportRows() {
-    const rows = [['Группа', 'Дисциплина', 'Пар', 'Состояние', 'Что уточнить', 'Строка нагрузки', 'Источник назначения']]
+    const rows = [['Группа', 'Дисциплина', 'Пар', 'Состояние', 'Причина и что уточнить', 'Строка нагрузки', 'Источник назначения', 'Корпус группы']]
     template.catalog.groups.forEach((group, id) => {
       const items = clarifications(id)
-      if (!items.length) rows.push([group.code, '', 0, 'Уточнений по сетке нет', '', '', ''])
+      if (!items.length) rows.push([group.code, '', 0, 'Уточнений по сетке нет', '', '', '', group.building ?? ''])
       for (const {lesson, reason, question, indexes} of items) {
         rows.push([group.code, lesson.subject, indexes.length, reason === 'placed_review' ? 'В сетке, требуется подтверждение' : 'Не размещено',
-          question, lesson.source, lesson.teacher_source ?? ''])
+          question, lesson.source, lesson.teacher_source ?? '', group.building ?? ''])
       }
     })
     return rows
@@ -202,7 +259,7 @@ export async function attachCollege(open) {
   byId('college-nav').hidden = false
   people()
   open()
-  view.addEventListener('change', () => { person.value = ''; people() })
+  for (const filter of [campus, view]) filter.addEventListener('change', () => { person.value = ''; people() })
   for (const input of [person, monday, week]) input.addEventListener('change', render)
   monday.addEventListener('change', () => {
     monday.setCustomValidity(!monday.value || dateLabel(0) ? '' : 'Укажите дату понедельника.')

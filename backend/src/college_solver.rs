@@ -22,6 +22,8 @@ pub struct Group {
     pub code: String,
     pub year: usize,
     pub students: usize,
+    #[serde(default)]
+    pub building: Option<u8>,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -40,6 +42,8 @@ pub struct Room {
     pub computer_seats: Option<usize>,
     pub slots: Vec<usize>,
     pub preferred: [Option<usize>; 2],
+    #[serde(default)]
+    pub building: Option<u8>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -47,6 +51,8 @@ pub struct Teacher {
     pub name: String,
     pub note: String,
     pub slots: Vec<usize>,
+    #[serde(default)]
+    pub building_slots: [Vec<usize>; 2],
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -132,12 +138,16 @@ impl Used {
 impl Catalog {
     pub fn valid(&self) -> bool {
         let valid_slots = |slots: &[usize]| slots.iter().all(|slot| *slot < WEEK);
+        let valid_building = |building| matches!(building, None | Some(1 | 2));
         !self.groups.is_empty() && self.groups.len() <= 500 && self.lessons.len() <= 12000
             && self.rooms.len() <= 500 && self.teachers.len() <= 1000
-            && self.groups.iter().all(|group| !group.code.trim().is_empty() && (1..=10000).contains(&group.students))
+            && self.groups.iter().all(|group| !group.code.trim().is_empty() && (1..=10000).contains(&group.students)
+                && valid_building(group.building))
             && self.rooms.iter().all(|room| valid_slots(&room.slots)
+                && valid_building(room.building)
                 && room.preferred.iter().flatten().all(|group| *group < self.groups.len()))
-            && self.teachers.iter().all(|teacher| valid_slots(&teacher.slots))
+            && self.teachers.iter().all(|teacher| valid_slots(&teacher.slots)
+                && teacher.building_slots.iter().all(|slots| valid_slots(slots)))
             && self.lessons.iter().all(|lesson| !lesson.subject.trim().is_empty() && !lesson.groups.is_empty()
                 && lesson.groups.iter().all(|group| *group < self.groups.len())
                 && lesson.teachers.iter().all(|teacher| *teacher < self.teachers.len())
@@ -148,6 +158,16 @@ impl Catalog {
         let students = lesson.groups.iter().map(|&g| self.groups[g].students).sum::<usize>();
         room.capacity >= students && room.kind >= lesson.kind
             && (lesson.minimum_computers == 0 || room.computer_seats.unwrap_or(0) >= lesson.minimum_computers)
+    }
+
+    fn building_costs(&self, lesson: &Lesson, teacher: usize, slot: usize) -> [i32; 2] {
+        std::array::from_fn(|index| {
+            let group_cost = lesson.groups.iter().filter(|&&id| {
+                self.groups[id].building.is_some_and(|building| usize::from(building) != index + 1)
+            }).count() as i32 * 18;
+            let teacher_cost = if self.teachers[teacher].building_slots[1 - index].contains(&slot) { 24 } else { 0 };
+            group_cost + teacher_cost
+        })
     }
 
     fn verify(&self, used: &Used, a: Assignment, confirm_teacher: bool) -> Result<(), &'static str> {
@@ -373,6 +393,31 @@ pub fn complete(data: &Catalog, current: &[Assignment], locked: &[bool]) -> Vec<
             }
         }
     }
+    // At a fixed time, move generated lessons into free classrooms when that
+    // brings their groups or teacher closer to the preferred campus.
+    for (index, entry) in board.iter_mut().enumerate() {
+        let Some(a) = *entry else { continue; };
+        let Some(room) = a.room else { continue; };
+        if locked[index] { continue; }
+        let lesson = &data.lessons[index];
+        let slot = a.slot as usize;
+        let costs = data.building_costs(lesson, a.teacher as usize, slot);
+        let cost = |building: Option<u8>| building.map_or(0, |id| costs[usize::from(id) - 1]);
+        let current_cost = cost(data.rooms[room as usize].building);
+        let replacement = options[index].rooms.iter().filter_map(|&(id, available)| {
+            let id = id?;
+            let building = data.rooms[id].building?;
+            let new_cost = cost(Some(building));
+            (new_cost < current_cost && available & !used.rooms[id] & bit(slot) != 0)
+                .then_some((new_cost, data.rooms[id].kind, id))
+        }).min();
+        if let Some((_, _, id)) = replacement {
+            used.remove(data, a);
+            let moved = Assignment { room: Some(id as i64), ..a };
+            used.mark(data, moved);
+            *entry = Some(moved);
+        }
+    }
     board.into_iter().flatten().collect()
 }
 
@@ -443,12 +488,16 @@ fn place_excluding(data: &Catalog, options: &Options, used: &Used, index: usize,
             if !possible { continue; }
             score += if period == 0 { 70 } else { period as i32 };
             score += ((noise.rotate_left(slot as u32) ^ (teacher as u32 * 531)) % 15) as i32;
+            let building_costs = data.building_costs(lesson, teacher, slot);
             for &(room, room_available) in &options.rooms {
                 if room_available & bit(slot) == 0 { continue; }
                 let mut room_score = score;
                 if let Some(room) = room {
                     if used.rooms[room] & bit(slot) != 0 { continue; }
                     let descriptor = &data.rooms[room];
+                    if let Some(building) = descriptor.building {
+                        room_score += building_costs[usize::from(building) - 1];
+                    }
                     room_score += (descriptor.kind as i32 - lesson.kind as i32) * 9;
                     if descriptor.preferred[usize::from(period >= 4)].is_some_and(|group| lesson.groups.contains(&group)) {
                         room_score -= 9;
@@ -477,9 +526,9 @@ mod tests {
     fn setup() -> Catalog {
         Catalog {
             version: 2,
-            groups: (0..2).map(|id| Group { code: format!("Group {id}"), year: 1, students: 20 }).collect(),
+            groups: (0..2).map(|id| Group { code: format!("Group {id}"), year: 1, students: 20, building: None }).collect(),
             rooms: vec![],
-            teachers: vec![Teacher { name: "Teacher".into(), note: String::new(), slots: (0..WEEK).collect() }],
+            teachers: vec![Teacher { name: "Teacher".into(), note: String::new(), slots: (0..WEEK).collect(), building_slots: Default::default() }],
             lessons: vec![online(0, vec![1, 2]), online(1, vec![1])],
             warnings: vec![],
         }
@@ -506,5 +555,23 @@ mod tests {
         data.lessons = vec![online(0, vec![3, 0]), online(1, vec![3]), online(0, vec![1]), online(0, vec![5])];
         let previous = [assigned(0, 3), assigned(2, 1), assigned(3, 5)];
         assert!(complete(&data, &previous, &[false, false, true, true]) == previous);
+    }
+
+    #[test]
+    fn uses_a_free_room_in_the_groups_campus_without_moving_a_manual_assignment() {
+        let mut data = setup();
+        data.groups[0].building = Some(1);
+        data.rooms = [1, 2].into_iter().map(|building| Room {
+            name: format!("Room in building {building}"), capacity: 20, kind: Kind::NoPc,
+            computer_seats: Some(0), slots: vec![1], preferred: [None, None], building: Some(building),
+        }).collect();
+        data.lessons.truncate(1);
+        data.lessons[0].online = false;
+        let previous = Assignment { room: Some(1), ..assigned(0, 1) };
+        let preferred = Assignment { room: Some(0), ..previous };
+        assert!(complete(&data, &[previous], &[false]) == [preferred]);
+        assert!(complete(&data, &[previous], &[true]) == [previous]);
+        data.rooms[0].slots.clear();
+        assert!(complete(&data, &[previous], &[false]) == [previous]);
     }
 }

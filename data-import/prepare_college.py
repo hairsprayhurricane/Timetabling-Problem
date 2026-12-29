@@ -224,11 +224,18 @@ def prepare(schedule_book, workload_book):
     groups, rooms, teachers, lessons, warnings = [], [], [], [], []
     group_ids, teacher_ids, notes, wishes = {}, {}, {}, {}
     room_plan = {}
+    moscow_rooms = {}
+    campus = None
     room_aliases = ['эпл', 'ютуб', 'вайбер', 'вк', 'яндекс', 'андройд', 'ебей', 'тинькоф',
                     'майнкрафт', 'виар', 'фючер', 'шпи']
     for _, row in workload_book['Кабинеты 26-27']:
+        label = key(row.get('A', ''))
+        if label in ('московская', 'цветной бульвар'):
+            campus = label
         if row.get('A') and (row.get('B') or row.get('C') or row.get('F') or row.get('I')):
-            room_plan[key(row['A'])] = row
+            room_plan[label] = row
+            if campus == 'московская':
+                moscow_rooms[label] = row
 
     for number, row in schedule_book['Группы']:
         if number == 1 or not row.get('C'):
@@ -237,8 +244,12 @@ def prepare(schedule_book, workload_book):
         if source in group_ids:
             raise ValueError(f'Группы!C{number}: повтор группы')
         group_ids[source] = len(groups)
-        groups.append({'code': row['C'], 'year': int(row['B'][0]), 'students': int(row['E']),
-                       'programme': programme(row['C']), 'partner': group_key(row.get('G', ''))})
+        year, course = int(row['B'][0]), programme(row['C'])
+        # The Moscow allocation covers third- and fourth-year design and software groups.
+        # Current group codes and enrolments come from the spring group roster.
+        building = 1 if year >= 3 and course in ('кгд', 'рпо') else 2
+        groups.append({'code': row['C'], 'year': year, 'students': int(row['E']), 'building': building,
+                       'programme': course, 'partner': group_key(row.get('G', ''))})
 
     second_floor = ['тг', 'билайн', 'ватсап', 'пайнтерест', '1с', 'амазон', '2гис', 'озон',
                     'глобал', 'майкрософт', 'дискорд', 'вайлдбериз', 'одноклассники', 'тесла', 'гугл', 'джибл', '']
@@ -257,9 +268,19 @@ def prepare(schedule_book, workload_book):
         if re.search(r'дискретн|\bgpu\b', key(row.get('D', ''))):
             kind = 'GPU_PC'
         preferred = [group_ids.get(group_key(reference.get(col, ''))) for col in ('F', 'I')]
-        rooms.append({'name': row['B'] if building == 2 else 'К1 ' + row['B'], 'capacity': seats,
+        rooms.append({'name': row['B'] if building == 2 else 'К1 ' + row['B'], 'capacity': seats, 'building': building,
                       'kind': kind, 'computer_seats': int(count) if count.isdigit() else None,
                       'slots': used, 'preferred': preferred})
+    additional_names = {'нвидиа': 'NVIDIA', 'авито': 'AVITO', 'лджи': 'LG', 'интел': 'INTEL', 'линукс': 'LINUX'}
+    for alias, name in additional_names.items():
+        row = moscow_rooms.get(alias)
+        if not row:
+            continue
+        capacity = row.get('B') or row.get('C')
+        rooms.append({'name': 'К1 ' + name, 'capacity': int(capacity), 'building': 1,
+                      'kind': 'NO_PC', 'computer_seats': None, 'slots': [], 'preferred': [None, None]})
+    if any(room['building'] == 1 and not room['slots'] for room in rooms):
+        warnings.append('Для кабинетов Московской без недельной доступности требуется подтвердить часы колледжа и оснащение.')
 
     # Apply unambiguous availability from the notes using their exact source rows.
     limits = {
@@ -286,7 +307,12 @@ def prepare(schedule_book, workload_book):
         n = key(name)
         if n not in teacher_ids:
             teacher_ids[n] = len(teachers)
-            teachers.append({'name': name, 'note': notes.get(n, ''), 'slots': wishes.get(n, ALL)})
+            preferences = {
+                'абрамян нона': [slots([3, 4], range(1, 6)), []],
+                'алпатов андрей': [slots([1], [6, 7]) + slots([2], [5, 6, 7]) + slots([3], range(3, 8)), slots([0, 4])],
+            }
+            teachers.append({'name': name, 'note': notes.get(n, ''), 'slots': wishes.get(n, ALL),
+                             'building_slots': preferences.get(n, [[], []])})
         return teacher_ids[n]
 
     assigned = collections.defaultdict(set)
@@ -375,7 +401,9 @@ def prepare(schedule_book, workload_book):
     # Keep the original lesson IDs and room/group bindings when enriching a saved week.
     enrich(lessons, groups, teachers, workload_book, schedule_book,
            lambda name: named_teacher(name, single_only=True), teacher_id)
-    return {'version': 2, 'groups': groups, 'rooms': rooms, 'teachers': teachers, 'lessons': lessons,
+    if {'солопихина екатерина', 'солопихина екатерина борисовна'} <= teacher_ids.keys():
+        warnings.append('На Московской нужно сверить записи «Солопихина Екатерина» и «Солопихина Екатерина Борисовна»: в ведомости они указаны раздельно.')
+    return {'version': 3, 'groups': groups, 'rooms': rooms, 'teachers': teachers, 'lessons': lessons,
             'warnings': warnings}
 
 

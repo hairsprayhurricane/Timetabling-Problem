@@ -24,7 +24,8 @@ function worksheet({ rows, widths, filter = false, freeze = 0, merges = [] }) {
       const start = `<c r="${column(i)}${row}" s="${style}"`
       if (typeof value === 'number') return `${start}><v>${value}</v></c>`
       if (typeof value === 'object') {
-        return `${start} t="str"><f>${xml(value.formula)}</f><v>${xml(value.cached)}</v></c>`
+        const type = typeof value.cached === 'number' ? 'n' : 'str'
+        return `${start} t="${type}"><f>${xml(value.formula)}</f><v>${xml(value.cached)}</v></c>`
       }
       return `${start} t="inlineStr"><is><t xml:space="preserve">${xml(value)}</t></is></c>`
     }).join('')
@@ -121,25 +122,27 @@ export function scheduleExcel({ template, days, intervals, labels, dates, period
   const { catalog, assignments } = template
   const registry = [
     { values: [period], style: 1, height: 24 },
-    { values: ['У неразмещённых пар оставлены пустые день и номер пары. Сетки обновляются из реестра. Коды групп в потоках разделяйте запятой и пробелом.'], style: 2, height: 24 },
-    { values: ['День', 'Пара', 'Время', 'Группы', 'Дисциплина', 'Преподаватель', 'Аудитория', 'Дата'], style: 1, height: 24 },
+    { values: ['Фильтр «Корпус» показывает занятия на каждой площадке. У неразмещённых пар пустые день и номер. Сетки обновляются из реестра.'], style: 2, height: 24 },
+    { values: ['День', 'Пара', 'Время', 'Группы', 'Дисциплина', 'Преподаватель', 'Аудитория', 'Дата', 'Корпус'], style: 1, height: 24 },
   ]
   const excelText = (value) => '"' + value.replaceAll('"', '""') + '"'
   const dayChoices = days.map(excelText).join(',')
   const timeChoices = intervals.map(excelText).join(',')
   const dateChoices = dates.map(excelText).join(',')
-  function registryRow(lesson, day, pair, teacher, room) {
+  function registryRow(lesson, day, pair, teacher, room, building = '') {
     const groupNames = lesson.groups.map((id) => catalog.groups[id].code).join(', ')
     const row = registry.length + 1
     registry.push({ values: [days[day], pair,
       { formula: `IF(B${row}="","",IFERROR(CHOOSE(B${row}+1,${timeChoices}),""))`, cached: intervals[pair] ?? '' },
       groupNames, lesson.subject, teacher, room,
       dates[0] ? { formula: `IFERROR(CHOOSE(MATCH(A${row}, {${dayChoices}},0),${dateChoices}),"")`, cached: dates[day] ?? '' } : '',
+      { formula: `IFERROR(MATCH(LEFT(G${row},2),{"К1","К2"},0),"")`, cached: building },
     ], style: 2, height: 32 })
   }
   for (const assignment of [...assignments].sort((a, b) => a.slot - b.slot)) {
     const [, teacher, room] = labels(assignment, 'groups')
-    registryRow(catalog.lessons[assignment.lesson], Math.floor(assignment.slot / 8), assignment.slot % 8, teacher, room)
+    registryRow(catalog.lessons[assignment.lesson], Math.floor(assignment.slot / 8), assignment.slot % 8, teacher, room,
+      catalog.rooms[assignment.room]?.building ?? '')
   }
   for (const { lesson: index } of template.remaining) {
     const lesson = catalog.lessons[index]
@@ -160,7 +163,7 @@ export function scheduleExcel({ template, days, intervals, labels, dates, period
     const rows = [{ values: [period], style: 1, height: 24 }]
     catalog[type].forEach((person, id) => {
       const heading = rows.length + 1
-      rows.push({ values: [person.code ?? person.name], style: 1, height: 32 })
+      rows.push({ values: [person.code ?? person.name, person.building ? `Корпус ${person.building}` : ''], style: 1, height: 32 })
       const dayRow = heading + 1
       rows.push({ values: ['Пара', 'Время', ...days], style: 1, height: 24 })
       intervals.forEach((time, pair) => {
@@ -183,11 +186,17 @@ export function scheduleExcel({ template, days, intervals, labels, dates, period
     })
     return { name, rows, widths: [29, 17, 34, 34, 34, 34, 34], freeze: 1, merges: ['A1:G1'] }
   }
+  const warnings = catalog.warnings.map(value => ({ values: [value], style: 2, height: 28 }))
+  const report = [
+    { values: ['Причины по группам'], style: 1, height: 24 },
+    ...warnings,
+    ...reportRows.map((values, i) => ({ values, style: i === 0 ? 1 : 2, height: i === 0 ? 24 : 56 })),
+  ]
   return workbook([
-    { name: 'Реестр', rows: registry, widths: [27, 8, 17, 34, 49, 28, 29, 17], freeze: 3, filter: true, merges: ['A1:H1', 'A2:H2'] },
+    { name: 'Реестр', rows: registry, widths: [27, 8, 17, 34, 49, 28, 29, 17, 10], freeze: 3, filter: true, merges: ['A1:I1', 'A2:I2'] },
     grid('groups', 'По группам', byGroup),
     grid('teachers', 'По преподавателям', byTeacher),
-    { name: 'Уточнения', rows: reportRows.map((values, i) => ({ values, style: i === 0 ? 1 : 2, height: i === 0 ? 24 : 52 })),
-      widths: [26, 48, 8, 24, 84, 20, 38], freeze: 1, filter: true },
+    { name: 'Уточнения', rows: report, widths: [26, 48, 8, 24, 84, 20, 38, 17], freeze: warnings.length + 2, filter: true,
+      merges: ['A1:H1', ...warnings.map((_, i) => `A${i + 2}:H${i + 2}`)] },
   ])
 }

@@ -43,6 +43,7 @@
           <p id="college-export-status" role="status" class="muted"></p>
           <details class="panel college-details college-staffing">
             <summary>Назначения преподавателей</summary>
+            <p>Нагрузка задаёт, сколько пар по каждому предмету должна получить группа за неделю. Для колледжа она загружена из Excel.</p>
             <p>Скачайте таблицу, измените назначение в Excel и загрузите CSV UTF-8 для нового расчёта. Разделяйте варианты преподавателей знаком «|». Пустое имя снимает назначение.</p>
             <p>Для нового преподавателя укажите доступные пары, например «Пн 1-3, Ср 4-6». При новом расчёте могут измениться время и кабинеты у других групп.</p>
             <form id="college-staffing-form" class="college-actions">
@@ -54,14 +55,15 @@
           </details>
           <article class="panel college-panel">
             <div class="college-controls form-grid">
-              <label>Представление<select id="college-view"><option value="groups">По группам</option><option value="teachers">По преподавателям</option></select></label>
+              <label>Корпус<select id="college-campus"><option value="">Весь колледж</option><option value="1">Корпус 1 · Московская</option><option value="2">Корпус 2 · Цветной бульвар</option></select></label>
+              <label>Представление<select id="college-view"><option value="groups">По группам</option><option value="teachers">По преподавателям</option><option value="rooms">По аудиториям</option></select></label>
               <label>Расписание<select id="college-person"></select></label>
               <label>Начало периода<input id="college-monday" type="date" step="7" min="0001-01-01"></label>
               <label>Неделя<select id="college-week"><option value="0">1-я неделя</option><option value="1">2-я неделя</option><option value="2">3-я неделя</option><option value="3">4-я неделя</option></select></label>
             </div>
             <div class="panel-top college-status">
               <div><h2 id="college-label"></h2><p id="college-summary" role="status"></p></div>
-              <small>Правки в типовой неделе действуют на все четыре недели.</small>
+              <small id="college-scope"></small>
             </div>
             <div class="table-scroll" tabindex="0" role="region" aria-label="Типовая учебная неделя">
               <table class="week-table has-schedule college-table" id="college-grid"></table>
@@ -191,7 +193,7 @@
             <section class="panel workload-panel" aria-labelledby="workload-heading">
               <div class="panel-top">
                 <div><h2 id="workload-heading">Пары на неделю</h2><p id="workload-summary"></p></div>
-                <button type="button" class="button primary" id="add-workload">Добавить нагрузку</button>
+                <button type="button" class="button primary" id="add-workload">Добавить дисциплину</button>
               </div>
               <div id="workload-list"></div>
             </section>
