@@ -6,5 +6,28 @@
     <RootNamespace>Time_Tabling</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <BackendDirectory>$(MSBuildProjectDirectory)/../backend</BackendDirectory>
+    <BackendTargetDirectory>$(BackendDirectory)/target</BackendTargetDirectory>
+    <BackendTarget>x86_64-pc-windows-msvc</BackendTarget>
+    <BackendProfile Condition="'$(Configuration)' == 'Release'">release</BackendProfile>
+    <BackendProfile Condition="'$(BackendProfile)' == ''">debug</BackendProfile>
+    <BackendBuildOption Condition="'$(BackendProfile)' == 'release'">--release</BackendBuildOption>
+    <BackendExecutable>$(BackendTargetDirectory)/$(BackendTarget)/$(BackendProfile)/timetabling-backend.exe</BackendExecutable>
+    <CargoExecutable Condition="'$(CargoExecutable)' == ''">cargo</CargoExecutable>
   </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(BackendExecutable)" Link="timetabling-backend.exe" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Visible="false" />
+    <None Include="../frontend/dist/**/*" Exclude="../frontend/dist/.gitkeep"
+          Link="frontend/dist/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="../data/college-input.json" Condition="Exists('../data/college-input.json')"
+          Link="college-input.json" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Visible="false" />
+  </ItemGroup>
+  <Target Name="BuildRustBackend" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="&quot;$(CargoExecutable)&quot; build --locked $(BackendBuildOption) --target $(BackendTarget) --target-dir &quot;$(BackendTargetDirectory)&quot;"
+          EnvironmentVariables="CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C target-feature=+crt-static"
+          WorkingDirectory="$(BackendDirectory)" />
+  </Target>
 </Project>

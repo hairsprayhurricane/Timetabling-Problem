@@ -13,6 +13,10 @@ src/data/
 src/logs/
 data/
 logs/
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
 
 # Debug symbols emitted beside the loader executable
 src/*.dll
@@ -20,10 +24,8 @@ src/*.deps.json
 src/*.runtimeconfig.json
 src/*.pdb
 
-# Frontend dependencies and generated files
+# Frontend dependencies
 frontend/node_modules/
-frontend/dist/*
-!frontend/dist/.gitkeep
 
 # Rust backend build output
 backend/target/

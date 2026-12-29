@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Timetabling · Учебная неделя</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К содержанию</a>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <div><strong>Timetabling</strong><small>Расписание колледжа</small></div>
+      </div>
+      <nav class="navigation" aria-label="Разделы приложения">
+        <button type="button" data-view="college" aria-controls="college" id="college-nav" hidden><span class="nav-icon icon-calendar" aria-hidden="true"></span>Расписание колледжа</button>
+        <button type="button" data-view="week" aria-controls="week" aria-current="page"><span class="nav-icon icon-calendar" aria-hidden="true"></span>Учебная неделя</button>
+        <button type="button" data-view="planning" aria-controls="planning"><span class="nav-icon icon-list" aria-hidden="true"></span>Учебная нагрузка</button>
+        <button type="button" data-view="projects" aria-controls="projects"><span class="nav-icon icon-folder" aria-hidden="true"></span>Проекты</button>
+        <button type="button" data-view="rooms" aria-controls="rooms"><span class="nav-icon icon-door" aria-hidden="true"></span>Аудитории</button>
+      </nav>
+      <div class="sidebar-footer">Локальное приложение</div>
+    </aside>
+    <main id="main" tabindex="-1">
+      <header class="topbar">
+        <span>Рабочая область</span>
+        <div class="connection" id="connection" data-state="loading" role="status"><i aria-hidden="true"></i><span>Подключение к базе</span></div>
+      </header>
+      <div class="content">
+        <section id="college" aria-labelledby="college-heading" hidden>
+          <div class="page-heading">
+            <h1 id="college-heading" tabindex="-1">Расписание колледжа</h1>
+            <div class="college-actions">
+              <button type="button" class="button secondary" id="college-complete">Построить расписание</button>
+              <button type="button" class="button primary" id="college-excel">Выгрузить Excel</button>
+            </div>
+          </div>
+          <p class="notice notice-error" id="college-error" role="alert" hidden></p>
+          <p id="college-export-status" role="status" class="muted"></p>
+          <details class="panel college-details college-staffing">
+            <summary>Назначения преподавателей</summary>
+            <p>Скачайте таблицу, измените назначение в Excel и загрузите CSV UTF-8 для нового расчёта. Разделяйте варианты преподавателей знаком «|». Пустое имя снимает назначение.</p>
+            <p>Для нового преподавателя укажите доступные пары, например «Пн 1-3, Ср 4-6». При новом расчёте могут измениться время и кабинеты у других групп.</p>
+            <form id="college-staffing-form" class="college-actions">
+              <button type="button" class="button secondary" id="college-staffing-export">Скачать назначения</button>
+              <input type="file" id="college-staffing-file" accept=".csv,text/csv" aria-label="CSV с назначениями" required>
+              <button type="submit" class="button secondary" id="college-staffing-import">Загрузить и пересчитать</button>
+            </form>
+            <p id="college-staffing-error" class="notice notice-error" role="alert" hidden></p>
+          </details>
+          <article class="panel college-panel">
+            <div class="college-controls form-grid">
+              <label>Представление<select id="college-view"><option value="groups">По группам</option><option value="teachers">По преподавателям</option></select></label>
+              <label>Расписание<select id="college-person"></select></label>
+              <label>Начало периода<input id="college-monday" type="date" step="7" min="0001-01-01"></label>
+              <label>Неделя<select id="college-week"><option value="0">1-я неделя</option><option value="1">2-я неделя</option><option value="2">3-я неделя</option><option value="3">4-я неделя</option></select></label>
+            </div>
+            <div class="panel-top college-status">
+              <div><h2 id="college-label"></h2><p id="college-summary" role="status"></p></div>
+              <small>Правки в типовой неделе действуют на все четыре недели.</small>
+            </div>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Типовая учебная неделя">
+              <table class="week-table has-schedule college-table" id="college-grid"></table>
+            </div>
+          </article>
+          <details class="panel college-details" id="college-remaining" hidden>
+            <summary id="college-remaining-title">Что уточнить по группе</summary>
+            <ul id="college-remaining-items"></ul>
+          </details>
+          <details class="panel college-details" id="college-warnings" hidden>
+            <summary>Замечания к исходным данным</summary>
+            <ul id="college-warning-items"></ul>
+          </details>
+          <div class="college-exports" aria-label="Экспорт расписания в CSV">
+            <button type="button" class="button secondary" data-college-csv="groups">CSV по группам</button>
+            <button type="button" class="button secondary" data-college-csv="teachers">CSV по преподавателям</button>
+            <button type="button" class="button secondary" data-college-csv="registry">CSV реестра</button>
+            <button type="button" class="button secondary" data-college-csv="clarifications">CSV уточнений по группам</button>
+          </div>
+        </section>
+        <div id="startup-error" class="notice notice-error" hidden>
+          <p>Не удалось загрузить проекты. Проверьте, запущен ли Timetabling.</p>
+          <button type="button" class="button secondary" id="retry-startup">Повторить</button>
+        </div>
+        <section id="week" aria-labelledby="week-heading">
+          <div class="page-heading">
+            <h1 id="week-heading" tabindex="-1">Учебная неделя</h1>
+            <button type="button" class="button secondary" data-go="projects" id="all-projects" hidden>Все проекты <span aria-hidden="true">→</span></button>
+          </div>
+          <p class="loading" id="week-loading" role="status">Загружаем учебную неделю…</p>
+          <article class="hero empty-hero" id="first-project" hidden>
+            <div class="hero-main">
+              <span class="hero-label">Корпус 2</span>
+              <h2>Начните с учебной группы</h2>
+              <p>Укажите группу и неделю, чтобы открыть сетку пар.</p>
+              <button type="button" class="button hero-button" data-new-project><span aria-hidden="true">+</span> Создать проект</button>
+            </div>
+            <div class="hero-art" aria-hidden="true">
+              <div class="art-calendar">
+                <div class="art-line"></div>
+                <div class="art-grid"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              </div>
+            </div>
+          </article>
+          <article class="panel empty-week" id="first-grid" hidden>
+            <div class="section-icon icon-calendar" aria-hidden="true"></div>
+            <div><h2>Сетка пар</h2><p>После создания проекта здесь появятся семь пар на каждый день недели.</p></div>
+          </article>
+          <div id="project-week" hidden>
+            <article class="hero project-hero">
+              <div class="hero-main">
+                <span class="hero-label">Текущий проект</span>
+                <h2 id="current-group"></h2>
+                <p id="project-details"></p>
+                <p id="project-extra" class="project-extra" hidden></p>
+              </div>
+              <div class="week-date">
+                <span>Учебная неделя</span>
+                <strong id="current-week"></strong>
+              </div>
+            </article>
+            <section class="panel schedule-panel" aria-labelledby="schedule-heading">
+              <div class="panel-top">
+                <div><h2 id="schedule-heading">Расписание</h2><p id="schedule-status" aria-live="polite"></p></div>
+                <div class="actions">
+                  <button type="button" class="button secondary" data-go="planning">Учебная нагрузка</button>
+                  <button type="button" class="button primary" id="build-schedule" disabled>Составить расписание</button>
+                </div>
+              </div>
+              <p class="inline-error" id="schedule-error" role="alert" hidden></p>
+              <button type="button" class="button secondary retry-grid" id="retry-schedule" hidden>Повторить загрузку</button>
+              <div class="schedule-results" id="schedule-results" hidden>
+                <div class="schedule-totals" id="schedule-totals"></div>
+                <button type="button" class="button secondary" id="switch-schedule" hidden></button>
+                <p class="schedule-warning" id="schedule-warning" hidden></p>
+                <section id="schedule-unplaced" aria-labelledby="unplaced-heading" hidden>
+                  <h3 id="unplaced-heading">Неразмещённые пары</h3>
+                  <ul id="unplaced-list"></ul>
+                </section>
+                <details id="teacher-totals" class="teacher-totals"><summary>Пары преподавателей в этой группе</summary><ul id="teacher-total-list"></ul></details>
+              </div>
+            </section>
+            <section class="panel timetable" aria-labelledby="grid-heading">
+              <div class="panel-top">
+                <div>
+                  <h2 id="grid-heading">Сетка пар</h2>
+                  <p id="grid-summary" aria-live="polite"></p>
+                </div>
+                <div class="actions">
+                  <button type="button" class="button secondary" id="edit-week" hidden>Настроить сетку</button>
+                  <button type="button" class="button secondary" id="cancel-week" hidden>Отменить</button>
+                  <button type="button" class="button primary" id="save-week" hidden>Сохранить</button>
+                </div>
+              </div>
+              <p id="week-instructions" class="grid-help" hidden>Нажмите на день или пару, чтобы изменить доступность.</p>
+              <p id="week-message" class="inline-error" role="alert" hidden></p>
+              <button id="retry-week" type="button" class="button secondary retry-grid" hidden>Повторить загрузку</button>
+              <div class="table-scroll" id="week-scroller" tabindex="0" role="region" aria-label="Сетка пар" hidden>
+                <table id="week-table" class="week-table" aria-label="Доступность учебных пар"></table>
+              </div>
+              <div class="legend" id="week-legend" hidden>
+                <span><i class="slot-indicator available" aria-hidden="true"></i>Доступно</span>
+                <span><i class="slot-indicator unavailable" aria-hidden="true"></i>Отключено</span>
+              </div>
+            </section>
+          </div>
+        </section>
+        <section id="planning" aria-labelledby="planning-heading" hidden>
+          <div class="page-heading">
+            <h1 id="planning-heading" tabindex="-1">Учебная нагрузка</h1>
+            <button type="button" class="button secondary" data-go="week">К учебной неделе <span aria-hidden="true">→</span></button>
+          </div>
+          <div class="panel project-row" id="planning-empty">
+            <p>Создайте проект или откройте нужную неделю в разделе «Проекты».</p>
+            <button type="button" class="button primary" data-new-project>Создать проект</button>
+          </div>
+          <p class="notice notice-error" id="planning-error" role="alert" hidden></p>
+          <button type="button" class="button secondary" id="retry-planning" hidden>Повторить загрузку</button>
+          <div id="planning-content" hidden>
+            <section class="panel" aria-labelledby="teachers-heading">
+              <div class="panel-top">
+                <div><h2 id="teachers-heading">Преподаватели</h2><p id="planning-project"></p></div>
+                <button type="button" class="button primary" id="add-teacher">Добавить преподавателя</button>
+              </div>
+              <div id="teacher-list"></div>
+            </section>
+            <section class="panel workload-panel" aria-labelledby="workload-heading">
+              <div class="panel-top">
+                <div><h2 id="workload-heading">Пары на неделю</h2><p id="workload-summary"></p></div>
+                <button type="button" class="button primary" id="add-workload">Добавить нагрузку</button>
+              </div>
+              <div id="workload-list"></div>
+            </section>
+          </div>
+        </section>
+        <section id="projects" aria-labelledby="projects-heading" hidden>
+          <div class="page-heading">
+            <h1 id="projects-heading" tabindex="-1">Проекты</h1>
+            <button type="button" class="button primary" data-new-project><span aria-hidden="true">+</span> Создать проект</button>
+          </div>
+          <p class="loading" id="projects-loading" role="status">Загружаем проекты…</p>
+          <p id="projects-message" class="notice notice-error" role="alert" hidden></p>
+          <div class="panel" id="project-list" hidden></div>
+        </section>
+        <section id="rooms" aria-labelledby="rooms-heading" hidden>
+          <div class="page-heading">
+            <h1 id="rooms-heading" tabindex="-1">Аудитории</h1>
+            <span class="tag">Корпус 2</span>
+          </div>
+          <section class="panel" aria-labelledby="rooms-list-heading">
+            <div class="panel-top">
+              <div><h2 id="rooms-list-heading">Справочник аудиторий</h2><p id="room-summary" aria-live="polite"></p></div>
+              <label class="search"><span class="search-icon" aria-hidden="true"></span><input id="room-search" type="search" aria-label="Поиск аудитории" placeholder="Поиск аудитории"></label>
+            </div>
+            <p class="inline-error" id="rooms-error" role="alert" hidden>Не удалось загрузить аудитории.</p>
+            <button class="button secondary retry-grid" type="button" id="retry-rooms" hidden>Повторить загрузку</button>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Аудитории корпуса 2" id="rooms-scroller" hidden>
+              <table class="rooms-table">
+                <thead><tr><th scope="col">Аудитория</th><th scope="col">Вместимость</th><th scope="col">Компьютеры</th><th scope="col">Этаж</th><th scope="col"><span class="visually-hidden">Действия</span></th></tr></thead>
+                <tbody id="room-list"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="new-project-dialog" aria-labelledby="new-project-heading">
+    <form id="new-project-form">
+      <header class="dialog-heading">
+        <div><h2 id="new-project-heading">Новый проект</h2><p>Одна группа на одну учебную неделю.</p></div>
+        <button class="close-button" type="button" data-close-dialog aria-label="Закрыть" title="Закрыть">×</button>
+      </header>
+      <div class="form-grid">
+        <label class="full">Группа<input name="group_code" placeholder="Например, 26/РПО 1" required autofocus></label>
+        <label>Число студентов<input type="number" name="student_count" min="1" max="9007199254740991" step="1" required></label>
+        <label>Курс<select name="study_year"><option value="1">1-й курс</option><option value="2">2-й курс</option></select></label>
+        <label class="full">Начало недели<input id="week-start" type="date" name="week_start" min="0001-01-01" max="9999-12-27" step="7" required aria-describedby="monday-help"><small id="monday-help">Выберите понедельник.</small></label>
+        <label class="full">Специальность <span class="optional">необязательно</span><input name="specialty"></label>
+        <label class="full">Учебное заведение <span class="optional">необязательно</span><input name="institution"></label>
+      </div>
+      <p class="form-error" role="alert" hidden></p>
+      <footer class="dialog-actions">
+        <button class="button secondary" type="button" data-close-dialog>Отмена</button>
+        <button class="button primary" type="submit">Создать проект</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="planning-dialog" class="planning-dialog" aria-labelledby="planning-editor-heading">
+    <form id="planning-form">
+      <header class="dialog-heading">
+        <div><h2 id="planning-editor-heading"></h2><p id="planning-editor-subtitle"></p></div>
+        <button class="close-button" type="button" data-close-dialog aria-label="Закрыть" title="Закрыть">×</button>
+      </header>
+      <fieldset class="plain-fields form-grid" id="teacher-fields" hidden disabled>
+        <label class="full">Имя или ФИО<input name="teacher_name" required></label>
+        <label class="full">Примечание <span class="optional">необязательно</span><textarea name="teacher_notes" rows="2"></textarea></label>
+      </fieldset>
+      <fieldset class="plain-fields form-grid" id="workload-fields" hidden disabled>
+        <label class="full">Дисциплина<input name="subject_title" list="known-subjects" required><datalist id="known-subjects"></datalist></label>
+        <label class="full">Преподаватель<select name="teacher_id" required></select></label>
+        <label>Вид занятия<select name="lesson_type"><option value="lecture">Лекция</option><option value="practice">Практика</option><option value="lab">Лабораторная</option></select></label>
+        <label>Формат<select name="format"><option value="in_person">Очный</option><option value="online">Онлайн</option></select></label>
+        <label>Количество пар<input type="number" name="required_pairs" min="1" max="9007199254740991" value="1" required></label>
+        <div id="computer-input">
+          <label>Нужно компьютеров<input type="number" name="min_computer_seats" min="0" max="9007199254740991" value="0" required></label>
+          <button type="button" class="text-button" id="computers-for-all">Для всей группы</button>
+        </div>
+        <label class="check-line full"><input type="checkbox" name="avoid_consecutive">Запретить пары этой дисциплины подряд</label>
+        <label class="check-line full"><input type="checkbox" name="restrict_slots">Выбрать допустимые дни и пары</label>
+      </fieldset>
+      <fieldset class="plain-fields availability-fields" id="availability-fields">
+        <legend id="availability-heading">Доступность на неделю</legend>
+        <p id="availability-help"></p>
+        <div class="availability-actions">
+          <button type="button" class="button secondary" id="use-group-slots">По сетке группы</button>
+          <button type="button" class="button secondary" id="clear-availability">Снять все</button>
+          <span id="availability-count" aria-live="polite"></span>
+        </div>
+        <table class="availability-table" id="availability-table" aria-labelledby="availability-heading"></table>
+      </fieldset>
+      <p class="form-error" id="planning-form-error" role="alert" hidden></p>
+      <footer class="dialog-actions">
+        <button class="button secondary" type="button" data-close-dialog>Отмена</button>
+        <button class="button primary" type="submit">Сохранить</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="room-dialog" aria-labelledby="room-heading">
+    <form id="room-form">
+      <header class="dialog-heading">
+        <div><h2 id="room-heading"></h2><p>Характеристики аудитории</p></div>
+        <button class="close-button" type="button" data-close-dialog aria-label="Закрыть" title="Закрыть">×</button>
+      </header>
+      <p class="dialog-help" id="room-help">Оставьте поле пустым, если значение ещё не подтверждено.</p>
+      <div class="form-grid">
+        <label>Вместимость<input type="number" name="capacity" min="0" max="9007199254740991" step="1" aria-describedby="room-help" autofocus></label>
+        <label>Компьютерные места<input type="number" name="computer_seats" min="0" max="9007199254740991" step="1" aria-describedby="room-help"></label>
+        <label>Этаж<input type="number" name="floor" min="-9007199254740991" max="9007199254740991" step="1"></label>
+        <label class="full">Примечание<textarea name="notes" rows="3"></textarea></label>
+      </div>
+      <p class="form-error" role="alert" hidden></p>
+      <footer class="dialog-actions">
+        <button class="button secondary" type="button" data-close-dialog>Отмена</button>
+        <button class="button primary" type="submit">Сохранить</button>
+      </footer>
+    </form>
+  </dialog>
+  <div class="toast" id="toast" role="status" aria-atomic="true"></div>
+</body>
+</html>
